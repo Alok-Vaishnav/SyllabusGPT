@@ -1,0 +1,26 @@
+# Dependencies and generated output
+client/node_modules/
+client/.next/
+client/out/
+client/.data/
+client/coverage/
+backend/node_modules/
+backend/coverage/
+backend/dist/
+
+# Local environment files and credentials
+client/.env*
+!client/.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+*.pem
+
+# TypeScript build cache
+client/*.tsbuildinfo
+client/next-env.d.ts

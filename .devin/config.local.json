@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "Exec(tasklist)",
+      "Exec(curl)",
+      "Exec(sleep)"
+    ]
+  }
+}
