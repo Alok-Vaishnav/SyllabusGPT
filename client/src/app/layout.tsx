@@ -28,7 +28,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       data-scroll-behavior="smooth"
       className={`${inter.variable} ${plusJakartaSans.variable} scroll-smooth antialiased`}
     >
-      <body className="min-h-screen bg-[#F8F7FF] text-[#17152D] selection:bg-violet-100 selection:text-violet-950">
+      <body
+        suppressHydrationWarning
+        className="min-h-screen bg-[#F8F7FF] text-[#17152D] selection:bg-violet-100 selection:text-violet-950"
+      >
         <ClerkProvider>
           {children}
           {process.env.NODE_ENV === "development" ? <AgentationDevtools /> : null}
