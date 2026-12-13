@@ -55,7 +55,7 @@ npm start
 The client also needs this value in `client/.env.local`:
 
 ```dotenv
-NEXT_PUBLIC_API_URL=http://localhost:5000
+NEXT_PUBLIC_BACKEND_URL=http://localhost:5000
 ```
 
 ## API

@@ -9,7 +9,7 @@ Document text extraction, AI processing, and RAG are not part of this implementa
 
 ## Setup
 
-Configure `client/.env.local` with the Clerk frontend keys and `NEXT_PUBLIC_API_URL=http://localhost:5000`. Keep `CLERK_SECRET_KEY` server-only.
+Configure `client/.env.local` with the Clerk frontend keys and `NEXT_PUBLIC_BACKEND_URL=http://localhost:5000`. Keep `CLERK_SECRET_KEY` server-only.
 
 Create `backend/.env` from `backend/.env.example` and configure MongoDB, Clerk, and Azure Storage credentials. Do not commit either environment file.
 

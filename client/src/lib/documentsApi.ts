@@ -44,11 +44,11 @@ interface ApiResponse {
 }
 
 function apiUrl(path: string) {
-  const baseUrl = (process.env.NEXT_PUBLIC_API_URL?.trim() || (
+  const baseUrl = (process.env.NEXT_PUBLIC_BACKEND_URL?.trim() || (
     process.env.NODE_ENV === "development" ? "http://localhost:5000" : ""
   )).replace(/\/+$/, "");
   if (!baseUrl) {
-    throw new Error("Set NEXT_PUBLIC_API_URL in client/.env.local to connect the backend.");
+    throw new Error("Set NEXT_PUBLIC_BACKEND_URL in client/.env.local to connect the backend.");
   }
   return `${baseUrl}${path}`;
 }
