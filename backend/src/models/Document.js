@@ -9,6 +9,23 @@ const lifecycleLockSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const processingProgressSchema = new mongoose.Schema(
+  {
+    stage: {
+      type: String,
+      enum: ["extracting_text", "chunking", "generating_embeddings", "storing_in_pinecone", "verifying", "ready", "failed"],
+    },
+    startedAt: Date,
+    stageStartedAt: Date,
+    totalChunks: { type: Number, min: 0 },
+    completedChunks: { type: Number, min: 0 },
+    failedChunks: { type: Number, min: 0 },
+    embeddingRequestCount: { type: Number, min: 0 },
+    error: String,
+  },
+  { _id: false },
+);
+
 const documentSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
@@ -36,6 +53,11 @@ const documentSchema = new mongoose.Schema(
       enum: ["uploaded", "processing", "ready", "deleting", "deleted", "failed"],
     },
     lifecycleLock: { type: lifecycleLockSchema, default: undefined },
+    processingProgress: { type: processingProgressSchema, default: undefined },
+    // Written only after every chunk ID has been fetch-verified in Pinecone.
+    // Older/incomplete records fall back to Documents API prefix discovery.
+    pineconeChunkIds: { type: [String], default: undefined },
+    pineconeChunkIdsComplete: { type: Boolean, default: false },
     deletionStatus: {
       type: String,
       required: true,

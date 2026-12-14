@@ -6,6 +6,15 @@ export interface ApiDocument {
   mimeType: string;
   status: "uploaded" | "failed";
   lifecycleStatus?: "uploaded" | "processing" | "ready" | "deleting" | "deleted" | "failed";
+  processingProgress?: {
+    stage?: "extracting_text" | "chunking" | "generating_embeddings" | "storing_in_pinecone" | "verifying" | "ready" | "failed";
+    startedAt?: string;
+    stageStartedAt?: string;
+    totalChunks: number;
+    completedChunks: number;
+    failedChunks: number;
+    error?: string;
+  };
   deletionStatus?: "active" | "pending";
   storageAvailable?: boolean;
   createdAt: string;

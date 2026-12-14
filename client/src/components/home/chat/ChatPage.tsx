@@ -174,8 +174,6 @@ export default function ChatPage({
                             <FileText className="h-3.5 w-3.5" />
                             <span>{citation.fileName}</span>
                             {Number.isInteger(citation.pageNumber) && <span>· Page {citation.pageNumber}</span>}
-                            <span>· Chunk {citation.chunkIndex}</span>
-                            <span>· {citation.score.toFixed(3)}</span>
                           </div>
                         ))}
                       </div>

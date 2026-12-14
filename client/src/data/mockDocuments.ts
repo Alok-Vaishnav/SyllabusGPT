@@ -9,6 +9,13 @@ export interface StudyDocument {
   fileSize: number;
   uploadDate: string;
   status: DocumentStatus;
+  processingProgress?: {
+    stage?: "extracting_text" | "chunking" | "generating_embeddings" | "storing_in_pinecone" | "verifying" | "ready" | "failed";
+    totalChunks: number;
+    completedChunks: number;
+    failedChunks: number;
+    error?: string;
+  };
   deletionStatus?: "active" | "pending";
   storageAvailable?: boolean;
   mimeType?: string;

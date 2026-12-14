@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@clerk/nextjs": "^7.12.4",
+    "@floating-ui/react": "^0.27.20",
     "lucide-react": "^1.89.0",
     "next": "16.5.1",
     "react": "19.3.1",

@@ -196,86 +196,26 @@ test("deleteChunkIds throws for non-array", async () => {
   );
 });
 
-test("deletes all Documents API records in only the requested namespace", async () => {
+function createDeleteService({ listedIds, onDelete, onFetch, timeout = 30, interval = 1 }) {
   const calls = [];
-  let statsCalls = 0;
   const client = {
     index(indexName) {
       assert.equal(indexName, "syllabusgpt");
       return {
-        async describeIndexStats() {
-          statsCalls++;
-          return {
-            totalVectorCount: statsCalls === 1 ? 1 : 0,
-            namespaces: statsCalls === 1
-              ? { "64b000000000000000000010": { vectorCount: 1 } }
-              : {},
-          };
-        },
         namespace(namespace) {
           return {
             documents: {
-              async delete(options) { calls.push({ namespace, options }); },
-            },
-          };
-        },
-      };
-    },
-  };
-  const service = createPineconeService({
-    pineconeApiKey: "test-key",
-    pineconeIndexName: "syllabusgpt",
-  }, client);
-
-  const result = await service.deleteByNamespace("64b000000000000000000010");
-
-  assert.deepEqual(result, { deletedNamespace: "64b000000000000000000010" });
-  assert.deepEqual(calls, [{
-    namespace: "64b000000000000000000010",
-    options: { deleteAll: true },
-  }]);
-});
-
-test("treats a confirmed empty namespace as already cleaned without a delete request", async () => {
-  let deleteCalls = 0;
-  const client = {
-    index() {
-      return {
-        async describeIndexStats() { return { namespaces: {} }; },
-        namespace() {
-          return { documents: { async delete() { deleteCalls++; } } };
-        },
-      };
-    },
-  };
-  const service = createPineconeService({
-    pineconeApiKey: "test-key",
-    pineconeIndexName: "syllabusgpt",
-  }, client);
-
-  const result = await service.deleteByNamespace("64b000000000000000000010");
-
-  assert.deepEqual(result, {
-    deletedNamespace: "64b000000000000000000010",
-    alreadyEmpty: true,
-  });
-  assert.equal(deleteCalls, 0);
-});
-
-test("does not treat a Pinecone 404 as success while namespace records remain", async () => {
-  const client = {
-    index() {
-      return {
-        async describeIndexStats() {
-          return { namespaces: { "64b000000000000000000010": { vectorCount: 2 } } };
-        },
-        namespace() {
-          return {
-            documents: {
-              async delete() {
-                const error = new Error("missing route");
-                error.name = "PineconeNotFoundError";
-                throw error;
+              async list(options) {
+                calls.push({ operation: "list", namespace, options });
+                return { documents: listedIds.map((_id) => ({ _id })), pagination: undefined };
+              },
+              async delete(options) {
+                calls.push({ operation: "delete", namespace, options });
+                return onDelete?.(options);
+              },
+              async fetch(options) {
+                calls.push({ operation: "fetch", namespace, options });
+                return onFetch ? onFetch(options) : { documents: {} };
               },
             },
           };
@@ -283,51 +223,116 @@ test("does not treat a Pinecone 404 as success while namespace records remain", 
       };
     },
   };
-  const service = createPineconeService({
-    pineconeApiKey: "test-key",
-    pineconeIndexName: "syllabusgpt",
-  }, client);
+  return {
+    calls,
+    service: createPineconeService({
+      pineconeApiKey: "test-key",
+      pineconeIndexName: "syllabusgpt",
+      pineconeDeleteWaitTimeoutMs: timeout,
+      pineconeDeletePollIntervalMs: interval,
+    }, client),
+  };
+}
 
-  await assert.rejects(
-    service.deleteByNamespace("64b000000000000000000010"),
-    /Failed to delete Pinecone documents/,
-  );
+test("deletes and verifies one actual chunk ID using the Documents API", async () => {
+  const documentId = "64b000000000000000000010";
+  const id = `${documentId}_1`;
+  const { calls, service } = createDeleteService({ listedIds: [id] });
+  const result = await service.deleteDocumentChunks(documentId, documentId);
+
+  assert.deepEqual(calls.filter((call) => call.operation === "delete")[0].options, { ids: [id] });
+  assert.deepEqual(calls.filter((call) => call.operation === "fetch")[0].options, { ids: [id] });
+  assert.deepEqual(result.verifiedIds, [id]);
 });
 
-test("treats a 404 as idempotent only when a fresh stats check proves the namespace empty", async () => {
-  let statsCalls = 0;
-  const client = {
-    index() {
-      return {
-        async describeIndexStats() {
-          statsCalls++;
-          return statsCalls === 1
-            ? { namespaces: { "64b000000000000000000010": { vectorCount: 1 } } }
-            : { namespaces: {} };
-        },
-        namespace() {
-          return {
-            documents: {
-              async delete() {
-                const error = new Error("namespace disappeared during retry");
-                error.name = "PineconeNotFoundError";
-                throw error;
-              },
-            },
-          };
-        },
-      };
+test("deletes matching chunk IDs and preserves unrelated namespace records", async () => {
+  const documentId = "64b000000000000000000010";
+  const ids = [`${documentId}_1`, `${documentId}_2`, `${documentId}_3`];
+  const { calls, service } = createDeleteService({ listedIds: [...ids, "another-document_1", documentId] });
+  const result = await service.deleteDocumentChunks(documentId, documentId);
+
+  assert.deepEqual(calls.find((call) => call.operation === "delete").options, { ids });
+  assert.deepEqual(result.submittedIds, ids);
+  assert.equal(result.verifiedIds.length, 3);
+});
+
+test("reuses a complete persisted ID list without repeating Pinecone listing", async () => {
+  const documentId = "64b000000000000000000010";
+  const ids = [`${documentId}_1`, `${documentId}_2`];
+  const { calls, service } = createDeleteService({ listedIds: [] });
+  const result = await service.deleteDocumentChunks(documentId, documentId, { knownChunkIds: ids });
+  assert.equal(calls.some((call) => call.operation === "list"), false);
+  assert.deepEqual(calls.find((call) => call.operation === "delete").options, { ids });
+  assert.equal(result.discoverySource, "mongodb");
+});
+
+test("falls back to prefix listing when persisted chunk IDs are incomplete", async () => {
+  const documentId = "64b000000000000000000010";
+  const ids = [`${documentId}_1`, `${documentId}_2`];
+  const { calls, service } = createDeleteService({ listedIds: ids });
+  const result = await service.deleteDocumentChunks(documentId, documentId, { knownChunkIds: [`${documentId}_1`, "bad-id"] });
+  assert.equal(calls.some((call) => call.operation === "list"), true);
+  assert.deepEqual(calls.find((call) => call.operation === "delete").options, { ids });
+  assert.equal(result.discoverySource, "pinecone_prefix_list");
+});
+
+test("splits delete requests at the Documents API 1,000-ID limit", async () => {
+  const documentId = "64b000000000000000000010";
+  const ids = Array.from({ length: 1001 }, (_, index) => `${documentId}_${index + 1}`);
+  const { calls, service } = createDeleteService({ listedIds: ids });
+  await service.deleteDocumentChunks(documentId);
+  const deleteCalls = calls.filter((call) => call.operation === "delete");
+  assert.deepEqual(deleteCalls.map((call) => call.options.ids.length), [1000, 1]);
+});
+
+test("batches exact-ID verification requests at the Documents API fetch limit", async () => {
+  const documentId = "64b000000000000000000010";
+  const ids = Array.from({ length: 10001 }, (_, index) => `${documentId}_${index + 1}`);
+  const { calls, service } = createDeleteService({ listedIds: ids });
+  await service.deleteDocumentChunks(documentId, documentId, { knownChunkIds: ids });
+  const fetchCalls = calls.filter((call) => call.operation === "fetch");
+  assert.deepEqual(fetchCalls.map((call) => call.options.ids.length), [10000, 1]);
+});
+
+test("does not send the MongoDB ObjectId as a Pinecone chunk ID or delete an unrelated namespace", async () => {
+  const { calls, service } = createDeleteService({ listedIds: [] });
+  await assert.rejects(service.deleteDocumentChunks("64b000000000000000000010", "64b000000000000000000011"), /authorized namespace/);
+  assert.equal(calls.length, 0);
+});
+
+test("treats an empty document prefix as already clean without deleting the namespace", async () => {
+  const { calls, service } = createDeleteService({ listedIds: ["unrelated_1"] });
+  const result = await service.deleteDocumentChunks("64b000000000000000000010");
+  assert.equal(result.alreadyEmpty, true);
+  assert.equal(calls.some((call) => call.operation === "delete"), false);
+});
+
+test("retains cleanup failure on a temporary Pinecone delete error", async () => {
+  const unavailable = new Error("temporarily unavailable");
+  unavailable.status = 503;
+  const { service } = createDeleteService({ listedIds: ["64b000000000000000000010_1"], onDelete() { throw unavailable; } });
+  await assert.rejects(service.deleteDocumentChunks("64b000000000000000000010"), (error) => error.code === "PINECONE_DELETE_FAILED" && error.status === 503);
+});
+
+test("waits for an accepted deletion to become absent before confirming it", async () => {
+  let fetchCount = 0;
+  const id = "64b000000000000000000010_1";
+  const { calls, service } = createDeleteService({
+    listedIds: [id],
+    onFetch() {
+      fetchCount++;
+      return { documents: fetchCount < 3 ? { [id]: { _id: id } } : {} };
     },
-  };
-  const service = createPineconeService({
-    pineconeApiKey: "test-key",
-    pineconeIndexName: "syllabusgpt",
-  }, client);
-
-  const result = await service.deleteByNamespace("64b000000000000000000010");
-
-  assert.deepEqual(result, {
-    deletedNamespace: "64b000000000000000000010",
-    alreadyEmpty: true,
   });
+  const result = await service.deleteDocumentChunks("64b000000000000000000010");
+  assert.equal(fetchCount, 3);
+  assert.deepEqual(result.verifiedIds, [id]);
+  assert.equal(calls.filter((call) => call.operation === "delete").length, 1);
+});
+
+test("distinguishes fetch API failure from confirmed absence", async () => {
+  const unavailable = new Error("fetch unavailable");
+  unavailable.status = 503;
+  const { service } = createDeleteService({ listedIds: ["64b000000000000000000010_1"], onFetch() { throw unavailable; }, timeout: 4, interval: 1 });
+  await assert.rejects(service.deleteDocumentChunks("64b000000000000000000010"), (error) => error.code === "PINECONE_DELETE_VERIFY_FAILED" && error.status === 503);
 });

@@ -1,5 +1,9 @@
 import { Pinecone } from "@pinecone-database/pinecone";
 
+const DOCUMENT_DELETE_BATCH_SIZE = 1_000;
+const DOCUMENT_FETCH_BATCH_SIZE = 10_000;
+const DOCUMENT_LIST_PAGE_SIZE = 100;
+
 export function createPineconeService(config, clientOverride) {
   const {
     pineconeApiKey,
@@ -24,7 +28,8 @@ export function createPineconeService(config, clientOverride) {
   const vectorField = "chunk_vector";
   const expectedDimension = config.geminiEmbeddingDimensions || 1024;
   const deleteWaitTimeoutMs = config.pineconeDeleteWaitTimeoutMs ?? 30_000;
-  const deletePollIntervalMs = config.pineconeDeletePollIntervalMs ?? 300;
+  const minDeletePollIntervalMs = config.pineconeDeletePollIntervalMs ?? 200;
+  const maxDeletePollIntervalMs = config.pineconeDeleteMaxPollIntervalMs ?? 2_000;
 
   function getDocumentsClient(namespace = "") {
     return (namespace ? index.namespace(namespace) : index).documents;
@@ -177,68 +182,161 @@ export function createPineconeService(config, clientOverride) {
       }
     },
 
-    async deleteByNamespace(namespace) {
-      if (typeof namespace !== "string" || !/^[a-f\d]{24}$/i.test(namespace)) {
-        throw new Error("Deletion requires a valid document namespace.");
+    async deleteDocumentChunks(documentId, namespace = documentId, { knownChunkIds } = {}) {
+      if (typeof documentId !== "string" || !/^[a-f\d]{24}$/i.test(documentId)) {
+        throw new Error("Deletion requires a valid MongoDB document ID.");
+      }
+      if (typeof namespace !== "string" || !/^[a-f\d]{24}$/i.test(namespace) || namespace !== documentId) {
+        throw new Error("Deletion requires the document's authorized namespace.");
       }
 
-      const readNamespaceCount = async () => {
-        const stats = await index.describeIndexStats();
-        if (!stats || !stats.namespaces || typeof stats.namespaces !== "object") {
-          throw new Error("Pinecone did not return namespace statistics.");
-        }
-        const namespaceStats = stats.namespaces[namespace];
-        if (!namespaceStats) return 0;
-        if (typeof namespaceStats.vectorCount !== "number") {
-          throw new Error("Pinecone namespace statistics did not include a document count.");
-        }
-        return namespaceStats.vectorCount;
-      };
-
-      try {
-        if (await readNamespaceCount() === 0) {
-          return { deletedNamespace: namespace, alreadyEmpty: true };
-        }
-
-        let deleteResult;
+      const client = getDocumentsClient(namespace);
+      const idPrefix = `${documentId}_`;
+      const validChunkId = new RegExp(`^${documentId}_\\d+$`, "i");
+      const discoveryStartedAt = Date.now();
+      const hasCompletePersistedIds = Array.isArray(knownChunkIds)
+        && knownChunkIds.length > 0
+        && new Set(knownChunkIds).size === knownChunkIds.length
+        && knownChunkIds.every((id) => typeof id === "string" && validChunkId.test(id));
+      let chunkIds = hasCompletePersistedIds ? [...knownChunkIds] : [];
+      const discoverySource = hasCompletePersistedIds ? "mongodb" : "pinecone_prefix_list";
+      if (!hasCompletePersistedIds) {
+        let paginationToken;
+        const seenTokens = new Set();
         try {
-          deleteResult = await getDocumentsClient(namespace).delete({ deleteAll: true });
+          do {
+            const page = await client.list({
+              prefix: idPrefix,
+              limit: DOCUMENT_LIST_PAGE_SIZE,
+              ...(paginationToken ? { paginationToken } : {}),
+            });
+            for (const record of page?.documents || []) {
+              const id = record?._id;
+              if (typeof id === "string" && validChunkId.test(id)) chunkIds.push(id);
+            }
+            paginationToken = page?.pagination?.next;
+            if (paginationToken && seenTokens.has(paginationToken)) {
+              throw new Error("Pinecone document listing returned a repeated pagination token.");
+            }
+            if (paginationToken) seenTokens.add(paginationToken);
+          } while (paginationToken);
         } catch (error) {
-          const status = error?.status ?? error?.statusCode ?? error?.cause?.status ?? error?.cause?.response?.status;
-          if (status !== 404 && error?.name !== "PineconeNotFoundError" && error?.name !== "NotFoundError") {
-            throw error;
-          }
-
-          // A 404 is only idempotent when a fresh index stats read proves that
-          // this namespace has no remaining records. Other 404s must fail closed.
-          if (await readNamespaceCount() === 0) {
-            return { deletedNamespace: namespace, alreadyEmpty: true };
-          }
-          throw error;
+          const discoveryDurationMs = Date.now() - discoveryStartedAt;
+          logPineconeDeleteFailure(error, { indexName: pineconeIndexName, namespace, idCount: chunkIds.length, operation: "documents.list" });
+          console.info("Pinecone cleanup stage timing", { namespace, idDiscoveryMs: discoveryDurationMs, discoverySource });
+          throw createPineconeDeleteError("PINECONE_LIST_FAILED", error);
         }
+      }
+      const idDiscoveryMs = Date.now() - discoveryStartedAt;
+      const uniqueIds = [...new Set(chunkIds)];
+      if (uniqueIds.length === 0) {
+        const timings = { idDiscoveryMs, pineconeDeleteMs: 0, pineconeVerificationMs: 0, totalPineconeMs: Date.now() - discoveryStartedAt };
+        console.info("Pinecone document cleanup verified", {
+          operation: "documents.list",
+          indexName: pineconeIndexName,
+          namespace,
+          idCount: 0,
+          discoverySource,
+          status: "already_empty",
+          timings,
+        });
+        return { namespace, submittedIds: [], verifiedIds: [], alreadyEmpty: true, discoverySource, timings };
+      }
 
-        const deadline = Date.now() + deleteWaitTimeoutMs;
-        while (true) {
-          if (await readNamespaceCount() === 0) {
-            return {
-              deletedNamespace: namespace,
-              ...(typeof deleteResult?.matchedRecords === "number"
-                ? { matchedRecords: deleteResult.matchedRecords }
-                : {}),
-            };
-          }
-          if (Date.now() >= deadline) {
-            const error = new Error("Pinecone accepted document deletion but records remain visible.");
-            error.code = "PINECONE_DELETE_PENDING";
-            throw error;
-          }
-          await new Promise((resolve) => setTimeout(resolve, deletePollIntervalMs));
+      let deleteResultCount = 0;
+      const deleteStartedAt = Date.now();
+      const deleteBatches = chunkArray(uniqueIds, DOCUMENT_DELETE_BATCH_SIZE);
+      try {
+        for (const ids of deleteBatches) {
+          console.info("Pinecone document cleanup started", {
+            operation: "documents.delete",
+            indexName: pineconeIndexName,
+            namespace,
+            batchIdCount: ids.length,
+            batchNumber: deleteBatches.indexOf(ids) + 1,
+            batchTotal: deleteBatches.length,
+          });
+          // Documents API accepts at most 1,000 IDs per delete request.
+          const response = await client.delete({ ids });
+          if (typeof response?.matchedRecords === "number") deleteResultCount += response.matchedRecords;
         }
       } catch (error) {
-        const wrapped = new Error(`Failed to delete Pinecone documents (${error?.code || error?.name || "PINECONE_ERROR"}).`);
-        wrapped.code = error?.code || "PINECONE_DELETE_FAILED";
-        throw wrapped;
+        const pineconeDeleteMs = Date.now() - deleteStartedAt;
+        logPineconeDeleteFailure(error, { indexName: pineconeIndexName, namespace, idCount: uniqueIds.length, operation: "documents.delete" });
+        console.info("Pinecone cleanup stage timing", { namespace, idDiscoveryMs, pineconeDeleteMs, pineconeVerificationMs: 0, discoverySource });
+        throw createPineconeDeleteError("PINECONE_DELETE_FAILED", error);
       }
+      const pineconeDeleteMs = Date.now() - deleteStartedAt;
+
+      const verificationStartedAt = Date.now();
+      const deadline = verificationStartedAt + deleteWaitTimeoutMs;
+      let lastFetchError;
+      let lastRemainingIds = uniqueIds;
+      let verificationAttempts = 0;
+      while (true) {
+        verificationAttempts++;
+        try {
+          // The Documents API supports up to 10,000 explicit IDs per fetch.
+          const batches = chunkArray(uniqueIds, DOCUMENT_FETCH_BATCH_SIZE);
+          const remaining = [];
+          for (const ids of batches) {
+            const fetched = await client.fetch({ ids });
+            const documents = fetched?.documents || {};
+            remaining.push(...ids.filter((id) => Object.prototype.hasOwnProperty.call(documents, id)));
+          }
+          lastRemainingIds = remaining;
+          lastFetchError = undefined;
+          if (lastRemainingIds.length === 0) {
+            const timings = {
+              idDiscoveryMs,
+              pineconeDeleteMs,
+              pineconeVerificationMs: Date.now() - verificationStartedAt,
+              totalPineconeMs: Date.now() - discoveryStartedAt,
+            };
+            console.info("Pinecone document cleanup verified", {
+              operation: "documents.fetch",
+              indexName: pineconeIndexName,
+              namespace,
+              idCount: uniqueIds.length,
+              discoverySource,
+              verificationAttempts,
+              status: "confirmed_absent",
+              timings,
+            });
+            return {
+              namespace,
+              submittedIds: uniqueIds,
+              verifiedIds: uniqueIds,
+              matchedRecords: deleteResultCount,
+              discoverySource,
+              timings,
+            };
+          }
+        } catch (error) {
+          lastFetchError = error;
+          logPineconeDeleteFailure(error, { indexName: pineconeIndexName, namespace, idCount: uniqueIds.length, operation: "documents.fetch" });
+          const status = getHttpStatus(error);
+          if (status && ![408, 429, 500, 502, 503, 504].includes(status)) break;
+        }
+        if (Date.now() >= deadline) break;
+        const pollDelayMs = Math.min(
+          maxDeletePollIntervalMs,
+          minDeletePollIntervalMs * (2 ** Math.max(0, verificationAttempts - 1)),
+          deadline - Date.now(),
+        );
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, pollDelayMs)));
+      }
+
+      const pineconeVerificationMs = Date.now() - verificationStartedAt;
+      console.info("Pinecone cleanup stage timing", { namespace, idDiscoveryMs, pineconeDeleteMs, pineconeVerificationMs, discoverySource });
+      if (lastFetchError) {
+        throw createPineconeDeleteError("PINECONE_DELETE_VERIFY_FAILED", lastFetchError);
+      }
+      const pendingError = new Error("Pinecone accepted document deletion but some submitted IDs remain visible.");
+      pendingError.code = "PINECONE_DELETE_PENDING";
+      pendingError.remainingCount = lastRemainingIds.length;
+      logPineconeDeleteFailure(pendingError, { indexName: pineconeIndexName, namespace, idCount: uniqueIds.length, operation: "documents.fetch" });
+      throw pendingError;
     },
 
     async searchChunks(queryVector, options = {}) {
@@ -324,4 +422,61 @@ export function createPineconeService(config, clientOverride) {
       return expectedDimension;
     },
   };
+}
+
+function chunkArray(items, size) {
+  const batches = [];
+  for (let offset = 0; offset < items.length; offset += size) {
+    batches.push(items.slice(offset, offset + size));
+  }
+  return batches;
+}
+
+function getHttpStatus(error) {
+  const value = error?.status
+    ?? error?.statusCode
+    ?? error?.response?.status
+    ?? error?.cause?.status
+    ?? error?.cause?.response?.status;
+  const status = Number(value);
+  return Number.isInteger(status) ? status : undefined;
+}
+
+function sanitizePineconeResponse(error) {
+  const response = error?.response?.data ?? error?.cause?.response?.data;
+  const candidate = typeof response?.error === "string"
+    ? response.error
+    : typeof response?.message === "string"
+      ? response.message
+      : typeof error?.message === "string"
+        ? error.message
+        : "Pinecone request failed.";
+  return candidate
+    .replace(/https?:\/\/\S+/gi, "[url]")
+    .replace(/\bBearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/(api[_ -]?key|token|secret|authorization)\s*[:=]\s*[^\s,;]+/gi, "$1=[redacted]")
+    .replace(/[\r\n\t]+/g, " ")
+    .slice(0, 300);
+}
+
+function logPineconeDeleteFailure(error, { indexName, namespace, idCount, operation }) {
+  console.error("Pinecone Documents cleanup failed", {
+    operation,
+    indexName,
+    namespace,
+    submittedIdCount: idCount,
+    httpStatus: getHttpStatus(error) ?? null,
+    errorCode: typeof error?.code === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(error.code)
+      ? error.code
+      : error?.name || "PINECONE_ERROR",
+    response: sanitizePineconeResponse(error),
+  });
+}
+
+function createPineconeDeleteError(code, cause) {
+  const error = new Error(`Pinecone Documents cleanup failed (${code}).`);
+  error.code = code;
+  error.status = getHttpStatus(cause);
+  error.cause = cause;
+  return error;
 }

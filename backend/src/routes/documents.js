@@ -55,6 +55,7 @@ export function createDocumentsRouter({
       return;
     }
 
+    const processStartedAt = Date.now();
     const lockOwner = randomUUID();
     let claimedDocument;
     try {
@@ -70,7 +71,9 @@ export function createDocumentsRouter({
           $set: {
             lifecycleStatus: "processing",
             lifecycleLock: { owner: lockOwner, acquiredAt: new Date(), heartbeatAt: new Date() },
+            pineconeChunkIdsComplete: false,
           },
+          $unset: { pineconeChunkIds: 1 },
         },
         { returnDocument: "after" },
       );
@@ -79,6 +82,18 @@ export function createDocumentsRouter({
       return;
     }
     if (!claimedDocument) return;
+
+    const progress = {
+      stage: "extracting_text",
+      startedAt: new Date(processStartedAt),
+      stageStartedAt: new Date(),
+      totalChunks: 0,
+      completedChunks: 0,
+      failedChunks: 0,
+      embeddingRequestCount: 0,
+      error: "",
+    };
+    let progressQueue = Promise.resolve();
 
     const heartbeatIntervalMs = Math.max(25, Math.floor(lockWaitTimeoutMs / 3));
     const heartbeatTimer = setInterval(() => {
@@ -104,11 +119,37 @@ export function createDocumentsRouter({
       "lifecycleLock.owner": lockOwner,
     }));
 
+    const persistProgress = (stage, fields = {}) => {
+      const write = progressQueue.then(async () => {
+        const next = { ...progress, ...fields };
+        if (stage && stage !== progress.stage) next.stageStartedAt = new Date();
+        if (stage) next.stage = stage;
+        const result = await DocumentModel.updateOne(
+          {
+            _id: document._id,
+            clerkId: document.clerkId,
+            lifecycleStatus: "processing",
+            "lifecycleLock.owner": lockOwner,
+          },
+          { $set: { processingProgress: next } },
+        );
+        if (result.matchedCount === 0) return false;
+        Object.assign(progress, next);
+        return true;
+      });
+      progressQueue = write.catch(() => undefined);
+      return write;
+    };
+
+    await persistProgress("extracting_text");
+
     let finalLifecycleStatus = "failed";
+    let verifiedPineconeChunkIds = [];
     console.log("");
     console.log("PDF PROCESSING STARTED");
     console.log("- Document ID:", document._id);
     console.log("- Original Filename:", document.originalFileName);
+    console.log("- PDF File Size:", `${document.fileSize} bytes`);
 
     try {
       if (!embedding || !pinecone) {
@@ -118,11 +159,17 @@ export function createDocumentsRouter({
       }
       if (!await isCurrentWorker()) return;
 
+      const downloadStartedAt = Date.now();
       const pdfBuffer = await storage.download(document.blobName);
+      const downloadDurationMs = Date.now() - downloadStartedAt;
       if (!await isCurrentWorker()) return;
+      const extractionStartedAt = Date.now();
       const extractionResult = await pdfExtractionService.extractText(pdfBuffer);
+      const extractionDurationMs = Date.now() - extractionStartedAt;
       if (!await isCurrentWorker()) return;
 
+      console.log("- Azure PDF Download Time:", `${downloadDurationMs}ms`);
+      console.log("- PDF Text Extraction Time:", `${extractionDurationMs}ms`);
       console.log("- Extracted Text Length:", extractionResult.text.length);
       console.log("- Number of Pages:", extractionResult.numPages);
 
@@ -133,12 +180,17 @@ export function createDocumentsRouter({
         numPages: extractionResult.numPages,
       });
 
+      await persistProgress("chunking", { totalChunks: 0, completedChunks: 0, failedChunks: 0 });
+      const chunkingStartedAt = Date.now();
       const chunks = await chunkingService.splitText(extractionResult.text, {
         documentId: String(document._id),
         fileName: document.fileName,
         numPages: extractionResult.numPages,
       });
+      const chunkingDurationMs = Date.now() - chunkingStartedAt;
+      await persistProgress("generating_embeddings", { totalChunks: chunks.length, completedChunks: 0, failedChunks: 0 });
 
+      console.log("- Text Chunking Time:", `${chunkingDurationMs}ms`);
       console.log("- Total Chunks Generated:", chunks.length);
 
       chunkInspector.logChunks({
@@ -162,45 +214,31 @@ export function createDocumentsRouter({
       console.log("- Processing Chunks:", chunks.length);
       console.log("- Expected Dimension:", config.geminiEmbeddingDimensions);
 
+      const embeddingStartedAt = Date.now();
+      const embeddingResult = await embedding.generateEmbeddings(
+        chunks.map((chunk) => chunk.text),
+        {
+          concurrency: 3,
+          shouldContinue: isCurrentWorker,
+          onProgress: async ({ completedChunks, failedChunks, requestCount }) => {
+            await persistProgress("generating_embeddings", {
+              completedChunks,
+              failedChunks,
+              embeddingRequestCount: requestCount,
+            });
+          },
+        },
+      );
+      const embeddingDurationMs = Date.now() - embeddingStartedAt;
+      const embeddingSuccessCount = embeddingResult.embeddings.filter(Boolean).length;
+      const embeddingFailureCount = embeddingResult.failures.length;
       const vectors = [];
-      let embeddingSuccessCount = 0;
-      let embeddingFailureCount = 0;
-
-      for (const chunk of chunks) {
-        if (!await isCurrentWorker()) return;
-        chunkInspector.logEmbeddingStatus({
-          documentId: String(document._id),
-          chunkNumber: chunk.index + 1,
-          status: "pending",
-        });
-        try {
-          const vector = await embedding.generateEmbedding(chunk.text);
-          chunkInspector.logEmbeddingStatus({
-            documentId: String(document._id),
-            chunkNumber: chunk.index + 1,
-            status: "generated",
-            dimension: vector.length,
-          });
-          const chunkId = `${String(document._id)}_${chunk.index}`;
-          vectors.push({
-            id: chunkId,
-            vector,
-            metadata: {
-              documentId: String(document._id),
-              // Pinecone Documents stores scalar fields; normalize Mongo's ObjectId
-              // so owner filters can use the exact stable string representation.
-              userId: String(document.userId),
-              clerkId: String(document.clerkId),
-              chunkIndex: chunk.index,
-              totalChunks: chunks.length,
-              fileName: document.fileName,
-              numPages: extractionResult.numPages,
-              text: chunk.text,
-            },
-          });
-          embeddingSuccessCount++;
-        } catch (error) {
-          const errorCode = safeErrorCode(error);
+      for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+        const chunk = chunks[chunkIndex];
+        const vector = embeddingResult.embeddings[chunkIndex];
+        if (!vector) {
+          const failure = embeddingResult.failures.find((item) => item.index === chunkIndex);
+          const errorCode = failure?.code || "EMBEDDING_FAILED";
           console.error(`  - Chunk ${chunk.index} embedding failed:`, errorCode);
           chunkInspector.logEmbeddingStatus({
             documentId: String(document._id),
@@ -208,12 +246,37 @@ export function createDocumentsRouter({
             status: "failed",
             errorMessage: errorCode,
           });
-          embeddingFailureCount++;
+          continue;
         }
+        chunkInspector.logEmbeddingStatus({
+          documentId: String(document._id),
+          chunkNumber: chunk.index + 1,
+          status: "generated",
+          dimension: vector.length,
+        });
+        const chunkId = `${String(document._id)}_${chunk.index}`;
+        vectors.push({
+          id: chunkId,
+          vector,
+          metadata: {
+            documentId: String(document._id),
+            // Pinecone Documents stores scalar fields; normalize Mongo's ObjectId
+            // so owner filters can use the exact stable string representation.
+            userId: String(document.userId),
+            clerkId: String(document.clerkId),
+            chunkIndex: chunk.index,
+            totalChunks: chunks.length,
+            fileName: document.fileName,
+            numPages: extractionResult.numPages,
+            text: chunk.text,
+          },
+        });
       }
 
       console.log("- Embedding Generation Success:", embeddingSuccessCount);
       console.log("- Embedding Generation Failure:", embeddingFailureCount);
+      console.log("- Embedding Request Count (including retries):", embeddingResult.requestCount);
+      console.log("- Embedding Generation Time:", `${embeddingDurationMs}ms`);
 
       if (vectors.length === 0) {
         const error = new Error("No embeddings were generated.");
@@ -230,6 +293,7 @@ export function createDocumentsRouter({
       const namespace = String(document._id);
       const chunkIds = vectors.map((v) => v.id);
 
+      await persistProgress("storing_in_pinecone");
       console.log("");
       console.log("PINECONE INSERTION");
       console.log("- Index Name:", config.pineconeIndexName);
@@ -239,18 +303,29 @@ export function createDocumentsRouter({
       console.log("- Chunk IDs:", chunkIds);
 
       let upsertResult;
+      const upsertStartedAt = Date.now();
       try {
         upsertResult = await pinecone.upsertChunks(vectors, namespace);
         console.log("- Server-Acknowledged Upserted Count:", upsertResult.upsertedCount);
+        if (upsertResult.upsertedCount !== vectors.length) {
+          const error = new Error("Pinecone did not acknowledge every chunk document.");
+          error.code = "PINECONE_PARTIAL_UPSERT";
+          throw error;
+        }
       } catch (error) {
         console.error("- Pinecone Insertion Failed:", safeErrorCode(error));
         throw error;
       }
+      const upsertDurationMs = Date.now() - upsertStartedAt;
+      console.log("- Pinecone Documents Upsert Time:", `${upsertDurationMs}ms`);
 
       if (!await isCurrentWorker()) return;
+      await persistProgress("verifying");
       console.log("");
       console.log("VERIFICATION");
+      const verificationStartedAt = Date.now();
       const verifyResult = await pinecone.verifyDocumentsStored(chunkIds, namespace);
+      const verificationDurationMs = Date.now() - verificationStartedAt;
       chunkInspector.logPineconeVerification({
         documentId: String(document._id),
         chunkIds,
@@ -261,6 +336,7 @@ export function createDocumentsRouter({
       console.log("- Missing Documents:", verifyResult.missingIds.length);
       console.log("- Fetch Attempts:", verifyResult.attempts);
       console.log("- Verification Status:", verifyResult.verified ? "PASSED" : "FAILED");
+      console.log("- Pinecone Fetch Verification Time:", `${verificationDurationMs}ms`);
 
       if (!verifyResult.verified) {
         console.error("- Verification Error: Documents could not be verified after upsert.");
@@ -315,12 +391,26 @@ export function createDocumentsRouter({
         throw error;
       }
 
+      verifiedPineconeChunkIds = [...chunkIds];
       finalLifecycleStatus = "ready";
+      await persistProgress("ready", {
+        completedChunks: chunks.length,
+        failedChunks: 0,
+        embeddingRequestCount: embeddingResult.requestCount,
+        error: "",
+      });
+      console.log("- Total Processing Time:", `${Date.now() - processStartedAt}ms`);
       console.log("");
       console.log("PDF PROCESSING COMPLETED SUCCESSFULLY");
     } catch (error) {
       console.error("");
       console.error("PDF PROCESSING FAILED:", safeErrorCode(error));
+      try {
+        await persistProgress("failed", { error: safeErrorCode(error) });
+      } catch (progressError) {
+        console.error("PDF processing failure status could not be saved", safeErrorCode(progressError));
+      }
+      console.log("- Total Processing Time:", `${Date.now() - processStartedAt}ms`);
     } finally {
       clearInterval(heartbeatTimer);
       try {
@@ -333,7 +423,12 @@ export function createDocumentsRouter({
             "lifecycleLock.owner": lockOwner,
           },
           {
-            $set: { lifecycleStatus: finalLifecycleStatus },
+            $set: {
+              lifecycleStatus: finalLifecycleStatus,
+              ...(finalLifecycleStatus === "ready" && verifiedPineconeChunkIds.length > 0
+                ? { pineconeChunkIds: verifiedPineconeChunkIds, pineconeChunkIdsComplete: true }
+                : {}),
+            },
             $unset: { lifecycleLock: 1 },
           },
         );
@@ -574,6 +669,7 @@ export function createDocumentsRouter({
           }
         }
       }
+      const cleanupStartedAt = Date.now();
       const deadline = Date.now() + lockWaitTimeoutMs;
       while (!deletionLock) {
         deletionLock = await DocumentModel.findOneAndUpdate(
@@ -599,6 +695,11 @@ export function createDocumentsRouter({
         });
         if (!stillExists) return res.json({ success: true });
         if (Date.now() >= deadline) {
+          console.info("Document cleanup lock wait timing", {
+            documentId: String(document._id),
+            totalCleanupMs: Date.now() - cleanupStartedAt,
+            status: "waiting_for_active_worker",
+          });
           return res.status(503).json({
             success: false,
             error: "Document cleanup is waiting for active processing. Retry deletion to continue cleanup.",
@@ -608,6 +709,13 @@ export function createDocumentsRouter({
         await new Promise((resolve) => setTimeout(resolve, lockPollIntervalMs));
       }
 
+      const cleanupTimings = {
+        idDiscoveryMs: 0,
+        pineconeDeleteMs: 0,
+        pineconeVerificationMs: 0,
+        azureDeletionMs: 0,
+        mongoDeletionMs: 0,
+      };
       const deletionHeartbeatIntervalMs = Math.max(25, Math.floor(lockWaitTimeoutMs / 3));
       const deletionHeartbeatTimer = setInterval(() => {
         void DocumentModel.updateOne(
@@ -624,6 +732,8 @@ export function createDocumentsRouter({
         });
       }, deletionHeartbeatIntervalMs);
       deletionHeartbeatTimer.unref?.();
+      let azureDeletionStartedAt;
+      let mongoDeletionStartedAt;
 
       try {
         console.log("");
@@ -634,19 +744,35 @@ export function createDocumentsRouter({
         console.log("- Lifecycle Status:", document.lifecycleStatus);
         console.log("- Deletion Status:", document.deletionStatus);
 
-        // Step 1: Delete Pinecone namespace for PDFs, including partial ingestions.
+        // Step 1: Delete only this PDF's actual chunk IDs, including partial ingestions.
         if (document.mimeType === "application/pdf") {
           if (!pinecone) {
             const error = new Error("Pinecone cleanup is not configured.");
             error.code = "PINECONE_NOT_CONFIGURED";
             throw error;
           } else {
-            await pinecone.deleteByNamespace(String(document._id));
+            const documentId = String(document._id);
+            // This architecture assigns one namespace per MongoDB document. The
+            // Pinecone document IDs are separately listed by their stable prefix;
+            // the MongoDB ObjectId itself is never sent as a chunk ID.
+            const persistedChunkIds = getCompletePineconeChunkIds(document);
+            const pineconeResult = await pinecone.deleteDocumentChunks(documentId, documentId, {
+              knownChunkIds: persistedChunkIds,
+            });
+            cleanupTimings.idDiscoveryMs = pineconeResult?.timings?.idDiscoveryMs ?? 0;
+            cleanupTimings.pineconeDeleteMs = pineconeResult?.timings?.pineconeDeleteMs ?? 0;
+            cleanupTimings.pineconeVerificationMs = pineconeResult?.timings?.pineconeVerificationMs ?? 0;
+            console.log("- Pinecone ID discovery source:", pineconeResult?.discoverySource || "service");
+            console.log("- Pinecone chunk IDs targeted:", pineconeResult?.submittedIds?.length ?? 0);
+            console.log("- Pinecone ID discovery time:", `${cleanupTimings.idDiscoveryMs}ms`);
+            console.log("- Pinecone delete request time:", `${cleanupTimings.pineconeDeleteMs}ms`);
+            console.log("- Pinecone verification time:", `${cleanupTimings.pineconeVerificationMs}ms`);
             console.log("- Pinecone cleanup: SUCCESS");
           }
         }
 
         // Step 2: Delete Azure blob (if it exists)
+        azureDeletionStartedAt = Date.now();
         if (document.blobName) {
           const blobExists = typeof storage.exists === "function"
             ? await storage.exists(document.blobName)
@@ -660,8 +786,11 @@ export function createDocumentsRouter({
         } else {
           console.log("- No Azure blob reference, skipping Azure cleanup");
         }
+        cleanupTimings.azureDeletionMs = Date.now() - azureDeletionStartedAt;
+        console.log("- Azure deletion stage time:", `${cleanupTimings.azureDeletionMs}ms`);
 
         // Step 3: Update MongoDB lifecycleStatus to 'deleted'
+        mongoDeletionStartedAt = Date.now();
         console.log("- Updating MongoDB lifecycleStatus to 'deleted'");
         const markedDeleted = await DocumentModel.updateOne(
           {
@@ -698,13 +827,27 @@ export function createDocumentsRouter({
           if (stillExists) throw new Error("Document metadata cleanup did not complete.");
         }
         console.log("- MongoDB document deletion: SUCCESS");
+        cleanupTimings.mongoDeletionMs = Date.now() - mongoDeletionStartedAt;
+        console.log("- MongoDB deletion stage time:", `${cleanupTimings.mongoDeletionMs}ms`);
+        console.log("- Total cleanup time:", `${Date.now() - cleanupStartedAt}ms`);
         console.log("DOCUMENT CLEANUP COMPLETED SUCCESSFULLY");
 
         clearInterval(deletionHeartbeatTimer);
         return res.json({ success: true });
       } catch (error) {
         clearInterval(deletionHeartbeatTimer);
+        if (azureDeletionStartedAt && cleanupTimings.azureDeletionMs === 0) {
+          cleanupTimings.azureDeletionMs = Date.now() - azureDeletionStartedAt;
+        }
+        if (mongoDeletionStartedAt && cleanupTimings.mongoDeletionMs === 0) {
+          cleanupTimings.mongoDeletionMs = Date.now() - mongoDeletionStartedAt;
+        }
         console.error(`Document cleanup remains pending for ${document._id}:`, safeErrorCode(error));
+        console.info("Document cleanup timing before failure", {
+          documentId: String(document._id),
+          ...cleanupTimings,
+          totalCleanupMs: Date.now() - cleanupStartedAt,
+        });
         try {
           await DocumentModel.updateOne(
             { _id: document._id, clerkId: req.authenticatedUser.clerkId, "lifecycleLock.owner": lockOwner },
@@ -804,6 +947,7 @@ export function safeBlobFileName(name = "", fileExtension = ".pdf") {
 }
 
 function toPublicDocument(document) {
+  const processingProgress = document.processingProgress;
   return {
     id: String(document._id),
     fileName: document.fileName,
@@ -816,6 +960,17 @@ function toPublicDocument(document) {
       : document.lifecycleStatus ?? (document.status === "failed" ? "failed" : "ready"),
     deletionStatus: document.deletionStatus ?? "active",
     storageAvailable: Boolean(document.blobName),
+    processingProgress: processingProgress
+      ? {
+        stage: processingProgress.stage,
+        startedAt: processingProgress.startedAt,
+        stageStartedAt: processingProgress.stageStartedAt,
+        totalChunks: processingProgress.totalChunks ?? 0,
+        completedChunks: processingProgress.completedChunks ?? 0,
+        failedChunks: processingProgress.failedChunks ?? 0,
+        error: processingProgress.error || "",
+      }
+      : undefined,
     createdAt: document.createdAt,
     updatedAt: document.updatedAt,
   };
@@ -848,6 +1003,18 @@ function legacyStorageResponse(res) {
 
 function safeErrorCode(error) {
   return /^[A-Za-z0-9_-]{1,60}$/.test(error?.code || "") ? error.code : "DOCUMENT_OPERATION_FAILED";
+}
+
+function getCompletePineconeChunkIds(document) {
+  const ids = document?.pineconeChunkIds;
+  if (document?.pineconeChunkIdsComplete !== true || !Array.isArray(ids) || ids.length === 0) return undefined;
+  const documentId = String(document._id);
+  const expectedChunks = document.processingProgress?.totalChunks;
+  if (Number.isInteger(expectedChunks) && expectedChunks > 0 && ids.length !== expectedChunks) return undefined;
+  if (new Set(ids).size !== ids.length || !ids.every((id) => typeof id === "string" && new RegExp(`^${documentId}_\\d+$`, "i").test(id))) {
+    return undefined;
+  }
+  return ids;
 }
 
 function publicUploadError(error) {

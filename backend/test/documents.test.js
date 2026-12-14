@@ -186,7 +186,7 @@ function createPdfWorkerApp({
   extractText = async () => ({ text: "A source passage.", numPages: 1 }),
   generateEmbedding = async () => [0.25],
   upsertChunks = async () => ({ upsertedCount: 1 }),
-  deleteByNamespace,
+  deleteDocumentChunks,
   removeBlob = async () => {},
   deleteOne,
   onFindOne,
@@ -206,7 +206,29 @@ function createPdfWorkerApp({
     },
     pdfExtractionService: { async extractText(buffer) { return extractText(buffer); } },
     chunkingService: { async splitText() { return chunks; } },
-    embeddingService: { async generateEmbedding(text) { return generateEmbedding(text); } },
+    embeddingService: {
+      async generateEmbedding(text) { return generateEmbedding(text); },
+      async generateEmbeddings(texts, { onProgress } = {}) {
+        const embeddings = [];
+        const failures = [];
+        for (let index = 0; index < texts.length; index++) {
+          try {
+            embeddings[index] = await generateEmbedding(texts[index]);
+          } catch (error) {
+            embeddings[index] = null;
+            failures.push({ index, error, code: "EMBEDDING_FAILED" });
+          }
+          await onProgress?.({
+            index,
+            completedChunks: index + 1,
+            totalChunks: texts.length,
+            failedChunks: failures.length,
+            requestCount: index + 1,
+          });
+        }
+        return { embeddings, failures, requestCount: texts.length };
+      },
+    },
     deleteOne,
     onFindOne,
     pinecone: {
@@ -220,9 +242,9 @@ function createPdfWorkerApp({
         return { verified: true, fetchedIds: ids, missingIds: [], attempts: 1 };
       },
       async getIndexStats() { return { totalVectorCount: 1, namespaceVectorCount: 1 }; },
-      async deleteByNamespace() {
+      async deleteDocumentChunks() {
         namespaceDeleteCount++;
-        if (deleteByNamespace) await deleteByNamespace();
+        if (deleteDocumentChunks) await deleteDocumentChunks();
         storedPineconeDocuments.length = 0;
       },
     },
@@ -263,6 +285,24 @@ test("deletion before ingestion starts prevents the scheduled worker from claimi
   assert.equal(fixture.documents.length, 0);
 });
 
+test("persists complete Pinecone chunk IDs only after all chunks are verified", async () => {
+  const fixture = createPdfWorkerApp({
+    chunks: [
+      { index: 0, text: "First source passage." },
+      { index: 1, text: "Second source passage." },
+    ],
+    async upsertChunks(vectors) { return { upsertedCount: vectors.length }; },
+  });
+  await uploadPdf(fixture.app);
+  await fixture.scheduled[0]();
+
+  assert.equal(fixture.documents[0].pineconeChunkIdsComplete, true);
+  assert.deepEqual(fixture.documents[0].pineconeChunkIds, [
+    `${fixture.documents[0]._id}_0`,
+    `${fixture.documents[0]._id}_1`,
+  ]);
+});
+
 test("deletion during text extraction stops the worker before Pinecone upsert", async () => {
   const extractionStarted = deferred();
   const extractionGate = deferred();
@@ -288,7 +328,7 @@ test("deletion during text extraction stops the worker before Pinecone upsert", 
   assert.equal(fixture.documents.length, 0);
 });
 
-test("deletion during embedding generation prevents later chunks and upsert", async () => {
+test("deletion racing with concurrent embeddings prevents Pinecone upsert", async () => {
   const embeddingStarted = deferred();
   const embeddingGate = deferred();
   let embeddingCalls = 0;
@@ -315,7 +355,7 @@ test("deletion during embedding generation prevents later chunks and upsert", as
   const [response] = await Promise.all([deletion, worker]);
 
   assert.equal(response.status, 200);
-  assert.equal(embeddingCalls, 1);
+  assert.equal(embeddingCalls, 2);
   assert.equal(fixture.storedPineconeDocuments.length, 0);
   assert.equal(fixture.documents.length, 0);
 });
@@ -373,7 +413,7 @@ test("deletion on another router instance waits for an in-progress Pinecone upse
       async remove() { cleanupEvents.push("azure"); },
     },
     pinecone: {
-      async deleteByNamespace() {
+      async deleteDocumentChunks() {
         cleanupEvents.push("pinecone");
         fixture.storedPineconeDocuments.length = 0;
       },
@@ -436,7 +476,7 @@ test("retry atomically recovers a stale deletion lease and continues cleanup", a
   let azureDeleteCalls = 0;
   const { app, queries } = createTestApp({
     documents,
-    pinecone: { async deleteByNamespace() {} },
+    pinecone: { async deleteDocumentChunks() {} },
     storage: {
       async exists() { return true; },
       async remove() { azureDeleteCalls++; },
@@ -455,7 +495,7 @@ test("a worker cannot claim a document after its lifecycle enters deleting", asy
   const cleanupStarted = deferred();
   const cleanupGate = deferred();
   const fixture = createPdfWorkerApp({
-    async deleteByNamespace() {
+    async deleteDocumentChunks() {
       cleanupStarted.resolve();
       await cleanupGate.promise;
     },
@@ -498,7 +538,7 @@ test("simultaneous deletion requests share one cleanup and both complete safely"
   const cleanupGate = deferred();
   let blobDeleteCount = 0;
   const fixture = createPdfWorkerApp({
-    async deleteByNamespace() {
+    async deleteDocumentChunks() {
       cleanupStarted.resolve();
       await cleanupGate.promise;
     },
@@ -636,14 +676,14 @@ test("user two cannot delete user one's document or its Azure blob", async () =>
   assert.equal(queries.findOne[0].clerkId, "user_two");
 });
 
-test("deletes Pinecone namespace, Azure blob, then Mongo metadata and blocks later access", async () => {
+test("deletes PDF Pinecone chunks, Azure blob, then Mongo metadata and blocks later access", async () => {
   const document = makeDocument(documentId, "user_one");
   const documents = [document];
   const events = [];
   const { app, queries } = createTestApp({
     documents,
     pinecone: {
-      async deleteByNamespace(namespace) {
+      async deleteDocumentChunks(namespace) {
         events.push(["pinecone", namespace]);
       },
     },
@@ -758,7 +798,7 @@ test("retains pending metadata and prevents further access when Azure deletion f
   const document = makeDocument(documentId, "user_one");
   const { app, queries } = createTestApp({
     documents: [document],
-    pinecone: { async deleteByNamespace() {} },
+    pinecone: { async deleteDocumentChunks() {} },
     storage: {
       async remove() {
         throw new Error("storage unavailable");
@@ -787,7 +827,7 @@ test("keeps a document pending and retries Azure after Pinecone already succeede
   const { app, queries } = createTestApp({
     documents,
     pinecone: {
-      async deleteByNamespace(namespace) {
+      async deleteDocumentChunks(namespace) {
         assert.equal(namespace, documentId);
         pineconeAttempts++;
       },
@@ -820,7 +860,7 @@ test("Pinecone failure leaves Azure and Mongo intact, then retry cleans all reso
   const { app, queries } = createTestApp({
     documents,
     pinecone: {
-      async deleteByNamespace(namespace) {
+      async deleteDocumentChunks(namespace) {
         assert.equal(namespace, documentId);
         pineconeAttempts++;
         if (pineconeAttempts === 1) throw new Error("Pinecone unavailable");
@@ -850,7 +890,7 @@ test("repeated delete after completed cleanup is harmless and does no second cle
   let azureAttempts = 0;
   const { app } = createTestApp({
     documents: [makeDocument(documentId, "user_one")],
-    pinecone: { async deleteByNamespace() { pineconeAttempts++; } },
+    pinecone: { async deleteDocumentChunks() { pineconeAttempts++; } },
     storage: { async remove() { azureAttempts++; } },
   });
   const firstResponse = await request(app).delete(`/api/documents/${documentId}`);
@@ -885,7 +925,13 @@ test("deletes PDF metadata and Pinecone data when the Azure blob is already miss
   const documents = [document];
   const { app, queries } = createTestApp({
     documents,
-    pinecone: { async deleteByNamespace(namespace) { assert.equal(namespace, documentId); pineconeCalls++; } },
+    pinecone: {
+      async deleteDocumentChunks(documentIdArg, namespace) {
+        assert.equal(documentIdArg, documentId);
+        assert.equal(namespace, documentId);
+        pineconeCalls++;
+      },
+    },
     storage: {
       async exists() { return false; },
       async remove() { azureDeleteCalls++; },
@@ -908,7 +954,7 @@ test("cleans up a PDF with no stored Azure blob reference", async () => {
   const documents = [document];
   const { app, queries } = createTestApp({
     documents,
-    pinecone: { async deleteByNamespace() {} },
+    pinecone: { async deleteDocumentChunks() {} },
     storage: { async remove() { azureDeleteCalls++; } },
   });
 
@@ -929,7 +975,7 @@ test("cleans up a PDF whose extraction or embedding failed before chunks were st
   const documents = [document];
   const { app, queries } = createTestApp({
     documents,
-    pinecone: { async deleteByNamespace() { pineconeCalls++; } },
+    pinecone: { async deleteDocumentChunks() { pineconeCalls++; } },
     storage: {
       async exists() { return true; },
       async remove() { azureDeleteCalls++; },
@@ -951,7 +997,7 @@ test("does not swallow an arbitrary Pinecone 404 while chunks may remain", async
   const { app, queries } = createTestApp({
     documents: [document],
     pinecone: {
-      async deleteByNamespace() {
+      async deleteDocumentChunks() {
         const error = new Error("Pinecone request returned 404");
         error.code = "PINECONE_NOT_FOUND";
         throw error;
@@ -975,7 +1021,7 @@ test("keeps pending metadata when MongoDB does not confirm deletion", async () =
   const documents = [document];
   const { app, queries } = createTestApp({
     documents,
-    pinecone: { async deleteByNamespace() {} },
+    pinecone: { async deleteDocumentChunks() {} },
     storage: {
       async remove() {
         removeAttempts += 1;
