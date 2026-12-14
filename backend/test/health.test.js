@@ -15,6 +15,14 @@ test("health exposes upload size without requiring authentication", async () => 
     storage: {},
   });
 
+  const rootResponse = await request(app).get("/");
+  assert.equal(rootResponse.status, 200);
+  assert.deepEqual(rootResponse.body, {
+    success: true,
+    message: "SyllabusGPT API is running.",
+    health: "/api/health",
+  });
+
   const response = await request(app).get("/api/health");
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, {

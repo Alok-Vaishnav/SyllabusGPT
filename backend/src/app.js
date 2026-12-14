@@ -16,6 +16,13 @@ export function createApp({ config, storage, pinecone, embeddingService }) {
 
   app.use(express.json({ limit: "32kb" }));
   app.use(rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: "draft-7", legacyHeaders: false }));
+  app.get("/", (_req, res) => {
+    res.json({
+      success: true,
+      message: "SyllabusGPT API is running.",
+      health: "/api/health",
+    });
+  });
   app.get("/api/health", (_req, res) => {
     res.json({
       success: true,

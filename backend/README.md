@@ -64,6 +64,7 @@ Document endpoints require a valid Clerk session token in `Authorization: Bearer
 
 | Method and path | Description |
 | --- | --- |
+| `GET /` | Public JSON confirmation that the API is running, with a link to its health endpoint. |
 | `GET /api/health` | Public health status and upload-size limit. |
 | `GET /api/documents` | List the authenticated user's documents and storage usage (`totalDocuments`, `totalStorageBytes`, `totalStorageMegabytes`). |
 | `POST /api/documents/upload` | Multipart PDF upload, accepting repeated `files` fields and/or one `file` field. Each file has an independent result. |
