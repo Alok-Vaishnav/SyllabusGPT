@@ -7,6 +7,7 @@ import Sources from "./Sources";
 
 interface ChatMessageProps {
   message: ChatMessageItem;
+  badge?: string;
   onSelectSource?: (source: SourceReference) => void;
 }
 
@@ -42,7 +43,7 @@ function FormattedContent({ content }: { content: string }) {
     if (trimmed.startsWith("```")) {
       if (inCodeBlock) {
         blocks.push(
-          <pre key={`code-${index}`} className="overflow-x-auto rounded-xl bg-[#3b2515] p-4 text-xs leading-5 text-violet-50">
+          <pre key={`code-${index}`} className="overflow-x-auto rounded-xl bg-workspace-text p-4 text-xs leading-5 text-white">
             <code>{codeLines.join("\n")}</code>
           </pre>,
         );
@@ -63,7 +64,7 @@ function FormattedContent({ content }: { content: string }) {
     const heading = trimmed.match(/^#{1,3}\s+(.+)$/);
     if (heading) {
       blocks.push(
-        <h3 key={index} className="pt-1 font-display text-sm font-bold text-[#472106]">
+        <h3 key={index} className="pt-1 font-display text-sm font-bold text-workspace-text">
           {formatInlineBold(heading[1])}
         </h3>,
       );
@@ -107,17 +108,18 @@ function FormattedContent({ content }: { content: string }) {
 
   if (codeLines.length > 0) {
     blocks.push(
-      <pre key="code-end" className="overflow-x-auto rounded-xl bg-[#3b2515] p-4 text-xs leading-5 text-violet-50">
+      <pre key="code-end" className="overflow-x-auto rounded-xl bg-workspace-text p-4 text-xs leading-5 text-white">
         <code>{codeLines.join("\n")}</code>
       </pre>,
     );
   }
 
-  return <div className="space-y-2 text-sm leading-relaxed text-slate-700">{blocks}</div>;
+  return <div className="space-y-2 text-sm leading-relaxed text-workspace-text">{blocks}</div>;
 }
 
 export default function ChatMessage({
   message,
+  badge,
   onSelectSource,
 }: ChatMessageProps) {
   const isUser = message.role === "user";
@@ -125,9 +127,9 @@ export default function ChatMessage({
   if (isUser) {
     return (
       <div className="animate-fade-slide flex justify-end gap-3">
-        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-gradient-to-r from-indigo-600 to-blue-600 px-4 py-3 text-sm leading-relaxed text-white shadow-sm shadow-indigo-500/20 sm:max-w-xl">
+        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-workspace-accent-soft px-4 py-3 text-sm leading-relaxed text-workspace-text sm:max-w-xl">
           <p>{message.content}</p>
-          <p className="mt-1.5 text-right text-xs font-medium text-indigo-100/80">
+          <p className="mt-1.5 text-right text-xs font-medium text-workspace-secondary">
             {message.timestamp}
           </p>
         </div>
@@ -140,13 +142,20 @@ export default function ChatMessage({
 
   return (
     <div className="animate-fade-slide flex items-start gap-3">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 via-violet-600 to-blue-600 text-white shadow-sm shadow-indigo-500/25">
+      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-workspace-accent text-workspace-text">
         <Sparkles className="h-4 w-4" />
       </div>
 
       <div className="max-w-[90%] flex-1 rounded-2xl rounded-tl-sm border border-slate-200/90 bg-white p-4 shadow-2xs sm:max-w-2xl sm:p-5">
         <div className="mb-2 flex items-center justify-between">
-          <span className="text-xs font-bold text-indigo-700">SyllabusGPT</span>
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-indigo-700">SyllabusGPT</span>
+            {badge && (
+              <span className="rounded-md bg-violet-50 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-violet-700">
+                {badge}
+              </span>
+            )}
+          </div>
           <span className="text-[13px] text-slate-400">
             {message.timestamp}
           </span>

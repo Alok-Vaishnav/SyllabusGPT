@@ -86,7 +86,7 @@ export default function ChatPage({
                 {activeConversation?.title ?? "AI Chat"}
               </p>
               <p className="mt-0.5 text-xs text-slate-400">
-                Mock responses · no live AI connection
+                Grounded Gemini answers · private sources
               </p>
             </div>
           </div>
@@ -108,7 +108,7 @@ export default function ChatPage({
           </div>
         </div>}
 
-        <div className={`${messages.length === 0 ? "flex flex-1 flex-col items-center justify-center px-4 py-8 text-center" : "min-h-0 flex-1 space-y-5 overflow-y-auto bg-[#fffefa] px-4 py-5 sm:px-7 sm:py-6"}`}>
+        <div className={`${messages.length === 0 ? "flex flex-1 flex-col items-center justify-center px-4 py-8 text-center" : "min-h-0 flex-1 space-y-5 overflow-y-auto bg-workspace-background px-4 py-5 sm:px-7 sm:py-6"}`}>
           {messages.length === 0 && (
             <div className="w-full max-w-[650px]">
               <h2 className="font-display text-2xl font-bold tracking-tight text-slate-900 sm:text-[28px]">
@@ -144,60 +144,44 @@ export default function ChatPage({
               }`}
             >
               {message.role === "user" ? (
-                <div className="max-w-[88%] rounded-2xl rounded-tr-sm bg-[#82420f] px-4 py-3 text-sm leading-6 text-white sm:max-w-[76%]">
+                <div className="max-w-[88%] rounded-2xl rounded-tr-sm bg-workspace-accent-soft px-4 py-3 text-sm leading-6 text-workspace-text sm:max-w-[76%]">
                   {message.content}
                 </div>
               ) : (
                 <div className="w-full max-w-[820px]">
-                  <div className="flex items-start gap-3">
-                    <span className="mt-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#82420f] text-white">
-                      <Sparkles className="h-4 w-4" />
-                    </span>
-                    <article className="min-w-0 flex-1 rounded-xl rounded-tl-sm border border-slate-200 bg-white p-4 sm:p-5">
-                      <div className="mb-3 flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold text-slate-800">
-                            SyllabusGPT
-                          </span>
-                          <span className="rounded-md bg-violet-50 px-1.5 py-0.5 text-[9px] font-bold tracking-wide text-violet-700">
-                            SAMPLE
-                          </span>
-                        </div>
-                        <span className="text-xs text-slate-400">
-                          {message.createdAt}
-                        </span>
-                      </div>
-                      <ChatMessage
-                        message={{
-                          id: message.id,
-                          role: message.role,
-                          timestamp: message.createdAt,
-                          content: message.content,
-                          sources: message.sources,
-                        }}
-                        onSelectSource={onSource}
-                      />
-                      {showCitations && message.sources.length > 0 && (
-                        <div className="mt-4 border-t border-violet-50 pt-3">
-                          <p className="mb-2 text-[10px] font-bold tracking-[.14em] text-slate-400 uppercase">
-                            Sample source references
-                          </p>
-                          <div className="flex flex-wrap gap-2">
-                            {message.sources.map((source, sourceIndex) => (
-                              <button
-                                key={`${source.documentName}-${source.page}-${sourceIndex}`}
-                                type="button"
-                                onClick={() => onSource(source)}
-                                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-violet-100 bg-violet-50/70 px-2.5 py-1.5 text-xs font-semibold text-violet-800 transition hover:border-violet-300 hover:bg-violet-100"
-                              >
-                                <FileText className="h-3.5 w-3.5" />
-                                {source.documentName} · Page {source.page}
-                              </button>
-                            ))}
+                  <ChatMessage
+                    message={{
+                      id: message.id,
+                      role: message.role,
+                      timestamp: message.createdAt,
+                      content: message.content,
+                      sources: message.sources,
+                    }}
+                    badge={message.responseType === "rag" ? "GROUNDED" : message.responseType === "error" ? "NOTICE" : undefined}
+                    onSelectSource={onSource}
+                  />
+                  {showCitations && Boolean(message.citations?.length) && (
+                    <section className="mt-4 ml-11 border-t border-violet-50 pt-3" aria-label="Answer sources">
+                      <p className="mb-2 text-[10px] font-bold tracking-[.14em] text-slate-400 uppercase">
+                        Sources
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {message.citations?.map((citation) => (
+                          <div
+                            key={`${citation.documentId}:${citation.chunkId}`}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-violet-100 bg-violet-50/70 px-2.5 py-1.5 text-xs font-semibold text-violet-800"
+                          >
+                            <FileText className="h-3.5 w-3.5" />
+                            <span>{citation.fileName}</span>
+                            {Number.isInteger(citation.pageNumber) && <span>· Page {citation.pageNumber}</span>}
+                            <span>· Chunk {citation.chunkIndex}</span>
+                            <span>· {citation.score.toFixed(3)}</span>
                           </div>
-                        </div>
-                      )}
-                      <div className="mt-4 flex items-center gap-1 border-t border-slate-100 pt-2">
+                        ))}
+                      </div>
+                    </section>
+                  )}
+                  <div className="mt-4 ml-11 flex items-center gap-1 border-t border-slate-100 pt-2">
                         <button
                           type="button"
                           onClick={() => onCopy(message.content)}
@@ -253,8 +237,6 @@ export default function ChatPage({
                         >
                           <ThumbsDown className="h-3.5 w-3.5" />
                         </button>
-                      </div>
-                    </article>
                   </div>
                 </div>
               )}
@@ -270,7 +252,7 @@ export default function ChatPage({
               <span className="typing-dot-1 h-2 w-2 rounded-full bg-violet-500" />
               <span className="typing-dot-2 h-2 w-2 rounded-full bg-violet-500" />
               <span className="typing-dot-3 h-2 w-2 rounded-full bg-violet-500" />
-              Preparing a simulated response…
+              Searching your documents and generating an answer…
             </div>
           )}
           <div ref={endRef} />
@@ -338,14 +320,14 @@ export default function ChatPage({
                 type="submit"
                 disabled={sending || !input.trim()}
                 aria-label="Send message"
-                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#82420f] text-white transition-colors hover:bg-[#6f370c] disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-workspace-accent text-workspace-text transition-colors hover:bg-workspace-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Send className="h-4 w-4" />
               </button>
             </div>
           </form>
           <p className="mx-auto mt-2 max-w-[760px] text-center text-[10px] text-slate-400">
-            Responses and citations are prepared examples. No AI or document analysis is connected.
+            Chat answers use authorized document context and show their sources. Gemini does not receive documents directly.
           </p>
         </div>
       </section>

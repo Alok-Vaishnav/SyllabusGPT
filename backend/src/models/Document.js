@@ -1,5 +1,14 @@
 import mongoose from "mongoose";
 
+const lifecycleLockSchema = new mongoose.Schema(
+  {
+    owner: { type: String, required: true },
+    acquiredAt: { type: Date, required: true },
+    heartbeatAt: { type: Date },
+  },
+  { _id: false },
+);
+
 const documentSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
@@ -21,6 +30,12 @@ const documentSchema = new mongoose.Schema(
       enum: [".pdf", ".png", ".jpg", ".webp"],
     },
     status: { type: String, required: true, enum: ["uploaded", "failed"], default: "uploaded" },
+    lifecycleStatus: {
+      type: String,
+      required: true,
+      enum: ["uploaded", "processing", "ready", "deleting", "deleted", "failed"],
+    },
+    lifecycleLock: { type: lifecycleLockSchema, default: undefined },
     deletionStatus: {
       type: String,
       required: true,

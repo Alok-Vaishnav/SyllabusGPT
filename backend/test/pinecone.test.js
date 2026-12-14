@@ -198,10 +198,20 @@ test("deleteChunkIds throws for non-array", async () => {
 
 test("deletes all Documents API records in only the requested namespace", async () => {
   const calls = [];
+  let statsCalls = 0;
   const client = {
     index(indexName) {
       assert.equal(indexName, "syllabusgpt");
       return {
+        async describeIndexStats() {
+          statsCalls++;
+          return {
+            totalVectorCount: statsCalls === 1 ? 1 : 0,
+            namespaces: statsCalls === 1
+              ? { "64b000000000000000000010": { vectorCount: 1 } }
+              : {},
+          };
+        },
         namespace(namespace) {
           return {
             documents: {
@@ -224,4 +234,100 @@ test("deletes all Documents API records in only the requested namespace", async 
     namespace: "64b000000000000000000010",
     options: { deleteAll: true },
   }]);
+});
+
+test("treats a confirmed empty namespace as already cleaned without a delete request", async () => {
+  let deleteCalls = 0;
+  const client = {
+    index() {
+      return {
+        async describeIndexStats() { return { namespaces: {} }; },
+        namespace() {
+          return { documents: { async delete() { deleteCalls++; } } };
+        },
+      };
+    },
+  };
+  const service = createPineconeService({
+    pineconeApiKey: "test-key",
+    pineconeIndexName: "syllabusgpt",
+  }, client);
+
+  const result = await service.deleteByNamespace("64b000000000000000000010");
+
+  assert.deepEqual(result, {
+    deletedNamespace: "64b000000000000000000010",
+    alreadyEmpty: true,
+  });
+  assert.equal(deleteCalls, 0);
+});
+
+test("does not treat a Pinecone 404 as success while namespace records remain", async () => {
+  const client = {
+    index() {
+      return {
+        async describeIndexStats() {
+          return { namespaces: { "64b000000000000000000010": { vectorCount: 2 } } };
+        },
+        namespace() {
+          return {
+            documents: {
+              async delete() {
+                const error = new Error("missing route");
+                error.name = "PineconeNotFoundError";
+                throw error;
+              },
+            },
+          };
+        },
+      };
+    },
+  };
+  const service = createPineconeService({
+    pineconeApiKey: "test-key",
+    pineconeIndexName: "syllabusgpt",
+  }, client);
+
+  await assert.rejects(
+    service.deleteByNamespace("64b000000000000000000010"),
+    /Failed to delete Pinecone documents/,
+  );
+});
+
+test("treats a 404 as idempotent only when a fresh stats check proves the namespace empty", async () => {
+  let statsCalls = 0;
+  const client = {
+    index() {
+      return {
+        async describeIndexStats() {
+          statsCalls++;
+          return statsCalls === 1
+            ? { namespaces: { "64b000000000000000000010": { vectorCount: 1 } } }
+            : { namespaces: {} };
+        },
+        namespace() {
+          return {
+            documents: {
+              async delete() {
+                const error = new Error("namespace disappeared during retry");
+                error.name = "PineconeNotFoundError";
+                throw error;
+              },
+            },
+          };
+        },
+      };
+    },
+  };
+  const service = createPineconeService({
+    pineconeApiKey: "test-key",
+    pineconeIndexName: "syllabusgpt",
+  }, client);
+
+  const result = await service.deleteByNamespace("64b000000000000000000010");
+
+  assert.deepEqual(result, {
+    deletedNamespace: "64b000000000000000000010",
+    alreadyEmpty: true,
+  });
 });

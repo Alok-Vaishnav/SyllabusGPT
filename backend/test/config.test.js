@@ -21,6 +21,10 @@ test("uses safe defaults for optional upload settings", () => {
   assert.equal(config.geminiEmbeddingModel, "gemini-embedding-2");
   assert.equal(config.geminiEmbeddingDimensions, 1024);
   assert.equal(config.ragTopK, 3);
+  assert.equal(config.geminiGenerationModel, "gemini-3.8-flash");
+  assert.equal(config.geminiGenerationTimeoutMs, 60_000);
+  assert.equal(config.geminiGenerationApiKey, "");
+  assert.equal(config.ragMinRelevanceScore, 0.55);
 });
 
 test("parses configured upload settings and normalizes frontend origin", () => {
@@ -44,6 +48,21 @@ test("configures retrieval top K with a safe bounded integer", () => {
   assert.throws(() => loadConfig({ ...validEnv, RAG_TOP_K: "2.5" }), /RAG_TOP_K/);
 });
 
+test("validates Gemini generation settings and retrieval relevance cutoff", () => {
+  const config = loadConfig({
+    ...validEnv,
+    GEMINI_GENERATION_MODEL: "gemini-3.8-flash",
+    GEMINI_GENERATION_TIMEOUT_MS: "12000",
+    RAG_MIN_RELEVANCE_SCORE: "0.65",
+  });
+  assert.equal(config.geminiGenerationModel, "gemini-3.8-flash");
+  assert.equal(config.geminiGenerationTimeoutMs, 12_000);
+  assert.equal(config.ragMinRelevanceScore, 0.65);
+  assert.throws(() => loadConfig({ ...validEnv, GEMINI_GENERATION_TIMEOUT_MS: "1.5" }), /positive integer/);
+  assert.throws(() => loadConfig({ ...validEnv, RAG_MIN_RELEVANCE_SCORE: "1.1" }), /between 0 and 1/);
+  assert.throws(() => loadConfig({ ...validEnv, RAG_MIN_RELEVANCE_SCORE: "NaN" }), /between 0 and 1/);
+});
+
 test("loads Gemini embedding settings without requiring the optional API key", () => {
   const config = loadConfig({
     ...validEnv,
@@ -53,8 +72,19 @@ test("loads Gemini embedding settings without requiring the optional API key", (
   });
 
   assert.equal(config.geminiApiKey, "test-gemini-key");
+  assert.equal(config.geminiGenerationApiKey, "test-gemini-key");
   assert.equal(config.geminiEmbeddingModel, "gemini-embedding-2");
   assert.equal(config.geminiEmbeddingDimensions, 1024);
+});
+
+test("uses a generation-specific Gemini key when configured", () => {
+  const config = loadConfig({
+    ...validEnv,
+    GEMINI_API_KEY: "embedding-key",
+    GEMINI_GENERATION_API_KEY: "generation-key",
+  });
+  assert.equal(config.geminiApiKey, "embedding-key");
+  assert.equal(config.geminiGenerationApiKey, "generation-key");
 });
 
 test("accepts an Azure connection string instead of account credentials", () => {

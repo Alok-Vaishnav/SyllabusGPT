@@ -8,7 +8,7 @@ import { createRagRouter } from "./routes/rag.js";
 import { authenticateUser } from "./middleware/authenticate.js";
 import { createRetrievalService } from "./services/retrievalService.js";
 
-export function createApp({ config, storage, pinecone, embeddingService }) {
+export function createApp({ config, storage, pinecone, embeddingService, generationService }) {
   const app = express();
   app.disable("x-powered-by");
   app.use(helmet());
@@ -41,10 +41,16 @@ export function createApp({ config, storage, pinecone, embeddingService }) {
     embeddingService,
     pinecone,
     topK: config.ragTopK ?? 3,
+    config,
   });
   app.use(
     "/api/rag",
-    createRagRouter({ authenticate: authenticateUser(), retrievalService }),
+    createRagRouter({
+      authenticate: authenticateUser(),
+      retrievalService,
+      generationService,
+      minRelevanceScore: config.ragMinRelevanceScore ?? 0.55,
+    }),
   );
 
   app.use((error, _req, res, _next) => {

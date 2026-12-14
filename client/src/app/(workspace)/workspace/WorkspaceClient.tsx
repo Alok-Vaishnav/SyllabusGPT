@@ -18,7 +18,7 @@ export default function WorkspaceClient() {
 
   if (!isLoaded || !isSignedIn || !user) {
     return (
-      <main className="grid min-h-screen place-items-center bg-[#fafaff]">
+      <main className="study-dashboard grid min-h-screen place-items-center bg-workspace-background">
         <div className="rounded-2xl border border-slate-200 bg-white px-6 py-5 text-sm font-semibold text-slate-600 shadow-sm">
           Checking your sign-in…
         </div>

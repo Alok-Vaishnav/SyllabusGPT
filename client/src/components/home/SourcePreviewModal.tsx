@@ -99,7 +99,7 @@ export default function SourcePreviewModal({
               onAskAbout(previewItem.documentName);
               onClose();
             }}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 to-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-2xs transition hover:from-indigo-500 hover:to-blue-500"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-workspace-accent px-4 py-2 text-xs font-semibold text-workspace-text shadow-2xs transition hover:bg-workspace-accent-hover"
           >
             <MessageSquarePlus className="h-3.5 w-3.5" />
             Ask AI about this

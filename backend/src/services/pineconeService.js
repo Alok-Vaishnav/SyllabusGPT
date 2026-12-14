@@ -23,6 +23,8 @@ export function createPineconeService(config, clientOverride) {
 
   const vectorField = "chunk_vector";
   const expectedDimension = config.geminiEmbeddingDimensions || 1024;
+  const deleteWaitTimeoutMs = config.pineconeDeleteWaitTimeoutMs ?? 30_000;
+  const deletePollIntervalMs = config.pineconeDeletePollIntervalMs ?? 300;
 
   function getDocumentsClient(namespace = "") {
     return (namespace ? index.namespace(namespace) : index).documents;
@@ -176,11 +178,66 @@ export function createPineconeService(config, clientOverride) {
     },
 
     async deleteByNamespace(namespace) {
+      if (typeof namespace !== "string" || !/^[a-f\d]{24}$/i.test(namespace)) {
+        throw new Error("Deletion requires a valid document namespace.");
+      }
+
+      const readNamespaceCount = async () => {
+        const stats = await index.describeIndexStats();
+        if (!stats || !stats.namespaces || typeof stats.namespaces !== "object") {
+          throw new Error("Pinecone did not return namespace statistics.");
+        }
+        const namespaceStats = stats.namespaces[namespace];
+        if (!namespaceStats) return 0;
+        if (typeof namespaceStats.vectorCount !== "number") {
+          throw new Error("Pinecone namespace statistics did not include a document count.");
+        }
+        return namespaceStats.vectorCount;
+      };
+
       try {
-        await getDocumentsClient(namespace).delete({ deleteAll: true });
-        return { deletedNamespace: namespace };
+        if (await readNamespaceCount() === 0) {
+          return { deletedNamespace: namespace, alreadyEmpty: true };
+        }
+
+        let deleteResult;
+        try {
+          deleteResult = await getDocumentsClient(namespace).delete({ deleteAll: true });
+        } catch (error) {
+          const status = error?.status ?? error?.statusCode ?? error?.cause?.status ?? error?.cause?.response?.status;
+          if (status !== 404 && error?.name !== "PineconeNotFoundError" && error?.name !== "NotFoundError") {
+            throw error;
+          }
+
+          // A 404 is only idempotent when a fresh index stats read proves that
+          // this namespace has no remaining records. Other 404s must fail closed.
+          if (await readNamespaceCount() === 0) {
+            return { deletedNamespace: namespace, alreadyEmpty: true };
+          }
+          throw error;
+        }
+
+        const deadline = Date.now() + deleteWaitTimeoutMs;
+        while (true) {
+          if (await readNamespaceCount() === 0) {
+            return {
+              deletedNamespace: namespace,
+              ...(typeof deleteResult?.matchedRecords === "number"
+                ? { matchedRecords: deleteResult.matchedRecords }
+                : {}),
+            };
+          }
+          if (Date.now() >= deadline) {
+            const error = new Error("Pinecone accepted document deletion but records remain visible.");
+            error.code = "PINECONE_DELETE_PENDING";
+            throw error;
+          }
+          await new Promise((resolve) => setTimeout(resolve, deletePollIntervalMs));
+        }
       } catch (error) {
-        throw new Error(`Failed to delete namespace: ${error.message}`);
+        const wrapped = new Error(`Failed to delete Pinecone documents (${error?.code || error?.name || "PINECONE_ERROR"}).`);
+        wrapped.code = error?.code || "PINECONE_DELETE_FAILED";
+        throw wrapped;
       }
     },
 

@@ -5,6 +5,7 @@ export interface ApiDocument {
   fileSize: number;
   mimeType: string;
   status: "uploaded" | "failed";
+  lifecycleStatus?: "uploaded" | "processing" | "ready" | "deleting" | "deleted" | "failed";
   deletionStatus?: "active" | "pending";
   storageAvailable?: boolean;
   createdAt: string;
@@ -21,13 +22,27 @@ export interface RagRetrievalChunk {
   text: string;
   documentId: string;
   fileName: string;
+  chunkId: string;
   chunkIndex: number;
   score: number;
+  pageNumber?: number;
+}
+
+export interface RagCitation {
+  documentId: string;
+  fileName: string;
+  chunkId: string;
+  chunkIndex: number;
+  score: number;
+  pageNumber?: number;
 }
 
 export interface RagQueryResponse {
   success: boolean;
   query?: string;
+  answer?: string;
+  answerStatus?: "answered" | "no_context";
+  citations?: RagCitation[];
   retrieval?: {
     totalResults: number;
     chunks: RagRetrievalChunk[];
@@ -71,7 +86,6 @@ async function requestJson<T>(path: string, token: string, init?: RequestInit): 
     },
   });
   const payload = (await response.json().catch(() => null)) as ApiResponse | null;
-  console.log(`API ${path} - Status: ${response.status}`, payload);
   if (response.status === 401) {
     throw new Error("Your session expired. Sign in again and retry.");
   }
@@ -99,7 +113,12 @@ export async function getApiHealth() {
 }
 
 /** Runs a private RAG query with the active Clerk session token. */
-export async function queryRag(token: string, query: string) {
+export async function queryRag(
+  token: string,
+  query: string,
+  documentIds?: string[],
+  mode: "answer" | "retrieval" = "answer",
+) {
   const response = await fetch(apiUrl("/api/rag/query"), {
     method: "POST",
     headers: {
@@ -107,7 +126,7 @@ export async function queryRag(token: string, query: string) {
       "Content-Type": "application/json",
     },
     // Identity and namespace are resolved and authorized by the backend.
-    body: JSON.stringify({ query }),
+    body: JSON.stringify({ query, mode, ...(documentIds?.length ? { documentIds } : {}) }),
   });
   const payload = (await response.json().catch(() => null)) as RagQueryResponse | null;
   return { status: response.status, payload };

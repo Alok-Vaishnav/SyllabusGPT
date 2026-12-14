@@ -5,6 +5,20 @@
 @theme inline {
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-display: var(--font-jakarta), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --color-workspace-background: var(--workspace-background);
+  --color-workspace-accent: var(--workspace-accent);
+  --color-workspace-accent-hover: var(--workspace-accent-hover);
+  --color-workspace-accent-soft: var(--workspace-accent-soft);
+  --color-workspace-surface: var(--workspace-surface);
+  --color-workspace-surface-secondary: var(--workspace-surface-secondary);
+  --color-workspace-text: var(--workspace-text);
+  --color-workspace-body: var(--workspace-body);
+  --color-workspace-secondary: var(--workspace-secondary);
+  --color-workspace-muted: var(--workspace-muted);
+  --color-workspace-border: var(--workspace-border);
+  --color-workspace-icon: var(--workspace-icon);
+  --color-workspace-success: var(--workspace-success);
+  --color-workspace-error: var(--workspace-error);
 }
 
 .auth-theme {
@@ -329,88 +343,189 @@
   to { opacity: 1; filter: blur(0); transform: translate3d(0, 0, 0) scale(1); }
 }
 
-/* Workspace palette: ink sidebar, warm paper surfaces, and orange actions. */
+/* Workspace theme tokens keep Tailwind-based screens on one consistent palette. */
 .study-dashboard {
-  --color-slate-50: #fbf8f0;
-  --color-slate-100: #eeeade;
-  --color-slate-200: #ded8c9;
-  --color-slate-300: #c9c1b1;
-  --color-slate-400: #898273;
-  --color-slate-500: #686357;
-  --color-slate-600: #49463f;
-  --color-slate-700: #302e29;
-  --color-slate-800: #1c1c1a;
-  --color-slate-900: #0f0f0f;
-  --color-slate-950: #080808;
-  --color-indigo-50: #fff0e5;
-  --color-indigo-100: #ffdfcc;
-  --color-indigo-200: #ffc399;
-  --color-indigo-300: #ffa166;
-  --color-indigo-400: #ff8033;
-  --color-indigo-500: #ff701a;
-  --color-indigo-600: #ff6200;
-  --color-indigo-700: #e95700;
-  --color-indigo-800: #bd4800;
-  --color-indigo-900: #7a3105;
-  --color-blue-50: #fff0e5;
-  --color-blue-100: #ffdfcc;
-  --color-blue-200: #ffc399;
-  --color-blue-300: #ffa166;
-  --color-blue-400: #ff8033;
-  --color-blue-500: #ff701a;
-  --color-blue-600: #ff6200;
-  --color-blue-700: #e95700;
-  --color-violet-50: #fff0e5;
-  --color-violet-100: #ffdfcc;
-  --color-violet-200: #ffc399;
-  --color-violet-300: #ffa166;
-  --color-violet-400: #ff8033;
-  --color-violet-500: #ff701a;
-  --color-violet-600: #ff6200;
-  --color-violet-700: #e95700;
-  --color-violet-800: #bd4800;
-  --color-violet-900: #7a3105;
-  --color-amber-50: #fff4e9;
-  --color-amber-100: #ffe5ce;
-  --color-amber-200: #ffccaa;
-  --color-amber-500: #ff6200;
-  --color-amber-600: #e95700;
-  --color-amber-700: #bd4800;
-  --color-amber-900: #642b0a;
-  color: #0f0f0f;
-  background-color: #0f0f0f;
+  --workspace-background: #F1F7F0;
+  --workspace-accent: #D9F17B;
+  --workspace-accent-hover: #CBE96A;
+  --workspace-accent-soft: #EDF7C9;
+  --workspace-surface: #FFFFFF;
+  --workspace-surface-secondary: #F9FAF3;
+  --workspace-text: #2C2C2C;
+  --workspace-body: #555B55;
+  --workspace-secondary: #8D928E;
+  --workspace-muted: #A5AAA5;
+  --workspace-border: #E8EEE8;
+  --workspace-icon: #555B55;
+  --workspace-success: #6B9B54;
+  --workspace-error: #D65C5C;
+
+  --color-slate-50: var(--workspace-surface-secondary);
+  --color-slate-100: var(--workspace-background);
+  --color-slate-200: var(--workspace-border);
+  --color-slate-300: var(--workspace-muted);
+  --color-slate-400: var(--workspace-muted);
+  --color-slate-500: var(--workspace-secondary);
+  --color-slate-600: var(--workspace-body);
+  --color-slate-700: var(--workspace-body);
+  --color-slate-800: var(--workspace-text);
+  --color-slate-900: var(--workspace-text);
+  --color-slate-950: var(--workspace-text);
+
+  --color-indigo-50: var(--workspace-accent-soft);
+  --color-indigo-100: var(--workspace-accent-soft);
+  --color-indigo-200: var(--workspace-accent);
+  --color-indigo-300: var(--workspace-accent);
+  --color-indigo-400: var(--workspace-accent-hover);
+  --color-indigo-500: var(--workspace-accent);
+  --color-indigo-600: var(--workspace-accent);
+  --color-indigo-700: var(--workspace-accent-hover);
+  --color-indigo-800: var(--workspace-accent-hover);
+  --color-indigo-900: var(--workspace-accent-hover);
+  --color-blue-50: var(--workspace-accent-soft);
+  --color-blue-100: var(--workspace-accent-soft);
+  --color-blue-200: var(--workspace-accent);
+  --color-blue-300: var(--workspace-accent);
+  --color-blue-400: var(--workspace-accent-hover);
+  --color-blue-500: var(--workspace-accent);
+  --color-blue-600: var(--workspace-accent);
+  --color-blue-700: var(--workspace-accent-hover);
+  --color-violet-50: var(--workspace-accent-soft);
+  --color-violet-100: var(--workspace-accent-soft);
+  --color-violet-200: var(--workspace-accent);
+  --color-violet-300: var(--workspace-accent);
+  --color-violet-400: var(--workspace-accent-hover);
+  --color-violet-500: var(--workspace-accent);
+  --color-violet-600: var(--workspace-accent);
+  --color-violet-700: var(--workspace-accent-hover);
+  --color-violet-800: var(--workspace-accent-hover);
+  --color-violet-900: var(--workspace-accent-hover);
+  --color-amber-50: var(--workspace-accent-soft);
+  --color-amber-100: var(--workspace-accent-soft);
+  --color-amber-200: var(--workspace-accent);
+  --color-amber-500: var(--workspace-accent);
+  --color-amber-600: var(--workspace-accent);
+  --color-amber-700: var(--workspace-accent-hover);
+  --color-amber-900: var(--workspace-text);
+  --color-emerald-50: var(--workspace-surface-secondary);
+  --color-emerald-400: var(--workspace-success);
+  --color-emerald-500: var(--workspace-success);
+  --color-emerald-600: var(--workspace-success);
+  --color-emerald-700: var(--workspace-success);
+  --color-rose-50: var(--workspace-surface-secondary);
+  --color-rose-100: var(--workspace-background);
+  --color-rose-200: var(--workspace-border);
+  --color-rose-500: var(--workspace-error);
+  --color-rose-600: var(--workspace-error);
+  --color-rose-700: var(--workspace-error);
+  --color-red-500: var(--workspace-error);
+  --color-red-600: var(--workspace-error);
+  color: var(--workspace-text);
+  background-color: var(--workspace-background);
 }
-.study-dashboard.bg-white { background-color: #0f0f0f; }
+.study-dashboard.bg-white { background-color: var(--workspace-background); }
 .study-dashboard .workspace-sidebar.bg-white {
-  color: #fbf8f0;
-  background-color: #222321;
-  border-color: #0f0f0f;
+  color: var(--workspace-text);
+  background-color: var(--workspace-surface);
+  border-color: var(--workspace-border);
 }
 .study-dashboard .workspace-sidebar .text-slate-900,
-.study-dashboard .workspace-sidebar .text-slate-800 { color: #fbf8f0; }
+.study-dashboard .workspace-sidebar .text-slate-800 { color: var(--workspace-text); }
+.study-dashboard .workspace-sidebar button:not([aria-current="page"]):hover {
+  color: var(--workspace-text);
+  background-color: var(--workspace-background);
+}
+.study-dashboard .workspace-sidebar button:not([aria-current="page"]) svg { color: #777F78; }
+.study-dashboard .workspace-sidebar button:not([aria-current="page"]):hover svg { color: var(--workspace-icon); }
 .study-dashboard .workspace-sidebar button[aria-current="page"] {
-  color: #ff6200;
-  background-color: #3c2a1e;
+  color: var(--workspace-text);
+  background-color: var(--workspace-accent);
 }
-.study-dashboard .workspace-sidebar button[aria-current="page"] svg { color: #ff6200; }
+.study-dashboard .workspace-sidebar button[aria-current="page"] svg { color: var(--workspace-text); }
 .study-dashboard .workspace-shell.bg-white {
-  background-color: #eeeade;
-  border-color: #0f0f0f;
+  background-color: var(--workspace-background);
+  border-color: var(--workspace-border);
 }
-.study-dashboard .bg-white { background-color: #fbf8f0; }
-.study-dashboard header.bg-white { background-color: #eeeade; }
+.study-dashboard .bg-white { background-color: var(--workspace-surface); }
+.study-dashboard header.bg-white { background-color: var(--workspace-surface); }
 .study-dashboard .workspace-chat-panel,
-.study-dashboard .workspace-chat-panel.bg-white { background-color: #fffefa; }
-.study-dashboard .workspace-chat-panel .bg-white { background-color: #fffefa; }
-.study-dashboard .workspace-chat-panel[class*="border-[#f0e5cd]"] { border-color: #e5dfd1; }
-.study-dashboard .workspace-chat-panel [class*="border-[#ead9b5]"] { border-color: #e5dfd1; }
-.study-dashboard .workspace-chat-panel [class*="bg-[#fffdf7]"] { background-color: #fffefa; }
-.study-dashboard [class*="bg-[#82420f]"] { background-color: #ff6200; }
-.study-dashboard [class*="hover:bg-[#6f370c]"]:hover { background-color: #e95700; }
+.study-dashboard .workspace-chat-panel.bg-white { background-color: var(--workspace-surface); }
+.study-dashboard .workspace-chat-panel .bg-white { background-color: var(--workspace-surface); }
+.study-dashboard [class*="bg-[#fffefa]"] { background-color: var(--workspace-surface-secondary); }
+.study-dashboard [class*="bg-[#fffdf7]"] { background-color: var(--workspace-surface); }
+.study-dashboard [class*="bg-[#fff9e8]"],
+.study-dashboard [class*="bg-[#fff1cc]"] { background-color: var(--workspace-accent-soft); }
+.study-dashboard [class*="bg-[#fff6e3]"] { background-color: var(--workspace-background); }
+.study-dashboard [class*="bg-[#82420f]"] {
+  color: var(--workspace-text);
+  background-color: var(--workspace-accent);
+}
+.study-dashboard [class*="hover:bg-[#6f370c]"]:hover { background-color: var(--workspace-accent-hover); }
+.study-dashboard [class*="hover:bg-[#fff1cc]"]:hover,
+.study-dashboard [class*="hover:bg-[#fff6e3]"]:hover { background-color: var(--workspace-background); }
 .study-dashboard [class*="border-[#ebe8e2]"],
+.study-dashboard [class*="border-[#e8d4a9]"],
+.study-dashboard [class*="border-[#e9e5e0]"],
+.study-dashboard [class*="border-[#eeeae5]"],
 .study-dashboard [class*="border-[#f0e5cd]"],
-.study-dashboard [class*="border-[#ead9b5]"] { border-color: #ded8c9; }
-.study-dashboard mark { color: #642b0a; background-color: #ffccaa; }
+.study-dashboard [class*="border-[#ead9b5]"] { border-color: var(--workspace-border); }
+.study-dashboard [class*="hover:border-[#e8d4a9]"]:hover,
+.study-dashboard [class*="hover:border-[#c88d36]"]:hover,
+.study-dashboard [class*="focus:border-[#c69a55]"]:focus,
+.study-dashboard [class*="border-[#c88d36]"]:hover,
+.study-dashboard [class*="border-[#c69a55]"]:focus { border-color: var(--workspace-accent); }
+.study-dashboard [class*="text-[#472106]"],
+.study-dashboard [class*="text-[#5d2d07]"] { color: var(--workspace-text); }
+.study-dashboard [class*="focus-within:border-[#c69a55]"]:focus-within {
+  border-color: var(--workspace-accent);
+}
+.study-dashboard [class*="text-indigo-"],
+.study-dashboard [class*="text-violet-"],
+.study-dashboard [class*="text-blue-"] { color: var(--workspace-body); }
+.study-dashboard [class*="text-amber-"] { color: var(--workspace-text); }
+.study-dashboard [class*="text-emerald-"],
+.study-dashboard [class*="text-green-"] { color: var(--workspace-success); }
+.study-dashboard [class*="text-rose-"],
+.study-dashboard [class*="text-red-"] { color: var(--workspace-error); }
+.study-dashboard [class*="border-indigo-"],
+.study-dashboard [class*="border-violet-"],
+.study-dashboard [class*="border-blue-"] { border-color: var(--workspace-border); }
+.study-dashboard [class*="hover:border-indigo-"]:hover,
+.study-dashboard [class*="hover:border-violet-"]:hover,
+.study-dashboard [class*="hover:border-blue-"]:hover { border-color: var(--workspace-accent); }
+.study-dashboard [class*="hover:border-slate-"]:hover { border-color: var(--workspace-accent); }
+.study-dashboard [class*="ring-indigo-"],
+.study-dashboard [class*="ring-violet-"],
+.study-dashboard [class*="ring-blue-"] { --tw-ring-color: var(--workspace-accent-soft); }
+.study-dashboard [class*="focus:border-indigo-"]:focus,
+.study-dashboard [class*="focus:border-violet-"]:focus,
+.study-dashboard [class*="focus:border-blue-"]:focus { border-color: var(--workspace-accent); }
+.study-dashboard input:not([type="hidden"]),
+.study-dashboard select {
+  color: var(--workspace-text);
+  background-color: var(--workspace-surface);
+  border-color: var(--workspace-border);
+}
+.study-dashboard textarea { color: var(--workspace-text); }
+.study-dashboard input::placeholder,
+.study-dashboard textarea::placeholder { color: var(--workspace-muted); }
+.study-dashboard input:focus,
+.study-dashboard select:focus,
+.study-dashboard textarea:focus {
+  border-color: var(--workspace-accent);
+  --tw-ring-color: var(--workspace-accent-soft);
+}
+.study-dashboard [class*="hover:bg-rose-"]:hover,
+.study-dashboard [class*="hover:bg-emerald-"]:hover { background-color: var(--workspace-surface-secondary); }
+.study-dashboard [class*="bg-indigo-600"].text-white,
+.study-dashboard [class*="bg-violet-600"].text-white,
+.study-dashboard [class*="bg-[#82420f]"].text-white { color: var(--workspace-text); }
+.study-dashboard .shadow-2xl { box-shadow: 0 8px 24px rgb(44 44 44 / 8%); }
+.study-dashboard .shadow-xl,
+.study-dashboard .shadow-lg { box-shadow: 0 4px 16px rgb(44 44 44 / 6%); }
+.study-dashboard .shadow-md,
+.study-dashboard .shadow-sm { box-shadow: 0 2px 8px rgb(44 44 44 / 4%); }
+.study-dashboard mark { color: var(--workspace-text); background-color: var(--workspace-accent-soft); }
 .landing-page .scroll-reveal {
   opacity: 0;
   filter: blur(9px);

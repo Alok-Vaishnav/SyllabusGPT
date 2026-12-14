@@ -9,9 +9,10 @@
     "dev": "node --watch src/server.js",
     "test:azure-image": "node scripts/upload-test-image.js",
     "test:embedding": "node scripts/check-gemini-embedding.js",
+    "diagnose:generation": "node scripts/diagnose-gemini-generation.js",
     "reconcile:azure": "node scripts/reconcile-azure-documents.js",
     "test": "node --test",
-    "check": "node --check src/server.js && node --check src/app.js && node --check src/config.js && node --check src/models/User.js && node --check src/models/Document.js && node --check src/middleware/authenticate.js && node --check src/routes/documents.js && node --check src/routes/rag.js && node --check src/services/azureBlobService.js && node --check src/services/pdfExtractionService.js && node --check src/services/chunkingService.js && node --check src/services/pineconeService.js && node --check src/services/embeddingService.js && node --check src/services/retrievalService.js && node --check scripts/check-gemini-embedding.js && node --check scripts/upload-test-image.js && node --check scripts/reconcile-azure-documents.js"
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/config.js && node --check src/models/User.js && node --check src/models/Document.js && node --check src/middleware/authenticate.js && node --check src/routes/documents.js && node --check src/routes/rag.js && node --check src/services/azureBlobService.js && node --check src/services/pdfExtractionService.js && node --check src/services/chunkingService.js && node --check src/services/pineconeService.js && node --check src/services/embeddingService.js && node --check src/services/retrievalService.js && node --check src/services/geminiGenerationService.js && node --check scripts/check-gemini-embedding.js && node --check scripts/diagnose-gemini-generation.js && node --check scripts/upload-test-image.js && node --check scripts/reconcile-azure-documents.js && node --check scripts/inspect-pending-documents.js"
   },
   "dependencies": {
     "@azure/storage-blob": "^12.34.0",

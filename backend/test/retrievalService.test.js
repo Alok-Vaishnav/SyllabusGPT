@@ -15,6 +15,7 @@ function makeDocument(_id, clerkId, overrides = {}) {
     fileName: `${_id}.pdf`,
     mimeType: "application/pdf",
     status: "uploaded",
+    lifecycleStatus: "ready",
     deletionStatus: "active",
     ...overrides,
   };
@@ -32,6 +33,10 @@ function createModel(documents) {
           return documents.filter((document) => document.clerkId === filter.clerkId
             && document.status === filter.status
             && document.mimeType === filter.mimeType
+            && (
+              document.lifecycleStatus === "ready"
+              || (document.lifecycleStatus === undefined && filter.$or[1].lifecycleStatus.$exists === false)
+            )
             && document.deletionStatus !== "pending"
             && (!filter._id || filter._id.$in.includes(String(document._id))));
         },
@@ -117,6 +122,29 @@ test("selected document IDs are narrowed through Mongo ownership before namespac
 
   assert.deepEqual(model.filters[0]._id.$in, [docA1]);
   assert.deepEqual(namespaces, [docA1]);
+});
+
+test("retrieval excludes processing documents but keeps legacy documents without lifecycle status", async () => {
+  const legacyDocumentId = "64b000000000000000000004";
+  const model = createModel([
+    makeDocument(docA1, userA, { lifecycleStatus: "processing" }),
+    makeDocument(docA2, userA),
+    makeDocument(legacyDocumentId, userA, { lifecycleStatus: undefined }),
+  ]);
+  const namespaces = [];
+  const service = createRetrievalService({
+    DocumentModel: model,
+    embeddingService: { async generateEmbedding() { return new Array(1024).fill(0); } },
+    pinecone: { async searchChunks(_vector, { namespace }) { namespaces.push(namespace); return { matches: [] }; } },
+  });
+
+  await service.retrieve({ query: "question", clerkId: userA });
+
+  assert.deepEqual(namespaces, [docA2, legacyDocumentId]);
+  assert.deepEqual(model.filters[0].$or, [
+    { lifecycleStatus: "ready" },
+    { lifecycleStatus: { $exists: false } },
+  ]);
 });
 
 test("does not search Pinecone or embed when no eligible owned documents exist", async () => {

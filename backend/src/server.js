@@ -4,11 +4,13 @@ import { createApp } from "./app.js";
 import { createAzureBlobService } from "./services/azureBlobService.js";
 import { createPineconeService } from "./services/pineconeService.js";
 import { createEmbeddingService } from "./services/embeddingService.js";
+import { createGeminiGenerationService } from "./services/geminiGenerationService.js";
 
 const config = loadConfig();
 const storage = createAzureBlobService(config);
 const pinecone = config.pineconeApiKey ? createPineconeService(config) : null;
 const embeddingService = config.geminiApiKey ? createEmbeddingService(config) : null;
+const generationService = config.geminiGenerationApiKey ? createGeminiGenerationService(config) : null;
 
 async function start() {
   try {
@@ -41,13 +43,14 @@ async function start() {
     }
   }
 
-  const app = createApp({ config, storage, pinecone, embeddingService });
+  const app = createApp({ config, storage, pinecone, embeddingService, generationService });
   const server = app.listen(config.port, () => {
     console.log(`SyllabusGPT API listening on port ${config.port}`);
     console.log("RAG Pipeline Status:");
     console.log("  - PDF Text Extraction: ENABLED");
     console.log("  - Text Chunking: ENABLED");
     console.log("  - Embedding API:", embeddingStatus);
+    console.log("  - Gemini answer generation:", generationService ? `CONFIGURED (${config.geminiGenerationModel})` : "NOT CONFIGURED");
     console.log("  - Pinecone Database:", pinecone ? "CONNECTED" : "NOT CONFIGURED");
   });
 

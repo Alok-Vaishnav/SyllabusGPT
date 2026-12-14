@@ -88,6 +88,7 @@ export function loadConfig(env = process.env) {
   const pineconeIndexName = env.PINECONE_INDEX_NAME?.trim() || "syllabusgpt";
   const pineconeHost = env.PINECONE_HOST?.trim() || "";
   const geminiApiKey = env.GEMINI_API_KEY?.trim() || "";
+  const geminiGenerationApiKey = env.GEMINI_GENERATION_API_KEY?.trim() || geminiApiKey;
   const geminiEmbeddingModel = env.GEMINI_EMBEDDING_MODEL?.trim() || "gemini-embedding-2";
   const geminiEmbeddingDimensions = positiveNumber(
     "GEMINI_EMBEDDING_DIMENSIONS",
@@ -99,6 +100,18 @@ export function loadConfig(env = process.env) {
   if (ragTopK > 100) {
     throw new Error("Invalid RAG_TOP_K: expected an integer no greater than 100.");
   }
+  const ragMinRelevanceScore = env.RAG_MIN_RELEVANCE_SCORE === undefined || env.RAG_MIN_RELEVANCE_SCORE === ""
+    ? 0.55
+    : Number(env.RAG_MIN_RELEVANCE_SCORE);
+  if (!Number.isFinite(ragMinRelevanceScore) || ragMinRelevanceScore < 0 || ragMinRelevanceScore > 1) {
+    throw new Error("Invalid RAG_MIN_RELEVANCE_SCORE: expected a number between 0 and 1.");
+  }
+  const geminiGenerationTimeoutMs = positiveNumber(
+    "GEMINI_GENERATION_TIMEOUT_MS",
+    env.GEMINI_GENERATION_TIMEOUT_MS,
+    60_000,
+    { integer: true },
+  );
 
   return Object.freeze({
     port,
@@ -119,9 +132,13 @@ export function loadConfig(env = process.env) {
     pineconeIndexName,
     pineconeHost,
     geminiApiKey,
+    geminiGenerationApiKey,
     geminiEmbeddingModel,
     geminiEmbeddingDimensions,
     ragTopK,
+    geminiGenerationModel: env.GEMINI_GENERATION_MODEL?.trim() || "gemini-3.8-flash",
+    geminiGenerationTimeoutMs,
+    ragMinRelevanceScore,
   });
 }
 

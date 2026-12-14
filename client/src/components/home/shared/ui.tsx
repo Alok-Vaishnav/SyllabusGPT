@@ -15,7 +15,7 @@ export function AppButton({
 }) {
   const style =
     variant === "primary"
-      ? "bg-indigo-600 text-white shadow-sm shadow-indigo-600/20 hover:bg-indigo-700"
+      ? "bg-workspace-accent text-workspace-text hover:bg-workspace-accent-hover"
       : variant === "danger"
         ? "bg-rose-50 text-rose-700 hover:bg-rose-100"
         : variant === "quiet"
